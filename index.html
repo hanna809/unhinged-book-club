@@ -135,6 +135,7 @@ header h1{transform:rotate(-1deg)}
 .msg.rec{background:#fff7e8}
 .res{display:flex;gap:12px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px;width:100%;text-align:left;margin-bottom:8px}
 .res .cv{width:50px;flex:none}
+.pushbox{background:#fff6fb;border:1px dashed var(--line);border-radius:12px;padding:10px 12px;margin:8px 0 12px}.pushbox .btn{flex:none;margin-top:6px}
 .bellitem{display:flex;gap:10px;padding:12px;border-radius:12px;background:#fff;border:1px solid var(--line);margin-bottom:8px;align-items:flex-start}
 .bellitem.new{border-color:var(--pink);background:#fff3f7}
 .bellitem .ic{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:18px;background:#f6e9f0}
@@ -204,12 +205,13 @@ function shape(d){
     series:d.series.map(s=>{let o=[];try{o=JSON.parse(s[2]||'[]')}catch(e){}return {name:s[0],author:s[1],order:o,up:s[3],upd:s[4],notes:s[5]}}),today:d.today};
 }
 async function load(){
-  const d=await run('getAll');D=shape(d);D.links=d.links||[];D.club=d.club||[];pickPal();
+  const d=await run('getAll');D=shape(d);D.links=d.links||[];D.club=d.club||[];D.vapid=d.vapid||'';pickPal();
   if(!who){who=D.me;serWho=D.me}
   $('#hello').textContent=pickL(['Hi '+D.R[D.me].name+'. Touch grass? Never heard of her.','Welcome back, '+D.R[D.me].name+'. The TBR pile grew while you were gone.',D.R[D.me].name+', reading with '+nameList(others().map(r=>r.name))+'. Judging each other since 2026.','Oh look, '+D.R[D.me].name+' is avoiding real life again.','Hi '+D.R[D.me].name+'. One more chapter, right? 🙃']);
   renderHours();
   welcome();
   render();renderBell();
+  if(!load.done&&/[?&]bell=1/.test(location.search)&&!$('#scrim').classList.contains('open'))openBell();load.done=1;
   if(openId&&$('#scrim').classList.contains('open')&&$('#modal').dataset.kind==='book')openBook(openId);
 }
 let pal=null;
@@ -785,11 +787,44 @@ function renderBell(){
 const ICON={idea:'💡',join:'👋',shareask:'🤝',shareok:'🎉',rec:'💌',tag:'🏷️',comment:'💬',finish:'✅',author:'✍️',series:'📚'};
 function openBell(){
   openModal(`<h2>The goss 🔔</h2><div class="row" style="justify-content:flex-end;max-width:none"><button class="btn alt" id="readAll" style="flex:none">Mark all read (I saw, I saw)</button></div>
+  <div id="pushBox"></div>
   ${D.bell.map(b=>{let ex={};try{ex=JSON.parse(b.extra||'{}')}catch(e){}
     return `<div class="bellitem ${b.read?'':'new'}"><span class="ic">${ICON[b.type]||'🔔'}</span><div style="flex:1"><div>${esc(b.text)}</div><div class="small">${esc(b.at)}</div>
      ${b.book&&D.books[b.book]?`<button class="link" data-bopen="${esc(b.book)}" data-bid="${esc(b.id)}">Open book</button>`:''}
      ${(b.type==='join'||b.type==='shareask')&&b.extra?(()=>{const m=D.club.find(c=>c.key===b.extra);if(!m)return '';return m.iShare?`<span class="small">${m.theyShare?'✅ You’re sharing books':'⏳ You said yes, waiting on them'}</span>`:`<button class="link" data-share="${esc(m.key)}" data-on="1" data-bid="${esc(b.id)}">Share my books with ${esc(m.name)}</button>`})():''}
      ${ex.title?`<button class="link" data-want="${esc(ex.title+' by '+(ex.author||''))}" data-bid="${esc(b.id)}">Find it to add</button>`:''}</div></div>`}).join('')||'<div class="empty">Nothing. Nobody has tagged you. Thrilling.</div>'}`,'bell');
+  pushUI();
+}
+/* ---------- phone notifications: strictly opt-in, off by default, switch off any time ---------- */
+const PUSH_OK=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window&&!!D.vapid&&/github\.io$/.test(location.hostname);
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const STANDALONE=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function vapidKey(s){s=s.replace(/-/g,'+').replace(/_/g,'/');s+='==='.slice((s.length+3)%4);return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+async function saveTok(){try{const c=await caches.open('bc');await c.put('./bc-token',new Response(TOKEN))}catch(e){}}
+async function pushUI(){
+  const box=$('#pushBox');if(!box)return;
+  if(!PUSH_OK()){
+    if(IOS&&!STANDALONE&&/github\.io$/.test(location.hostname))box.innerHTML='<div class="pushbox small">📲 Want pings on your phone? On iPhone, tap Share → <b>Add to Home Screen</b> first, open the club from that icon, then come back here to switch them on.</div>';
+    else box.innerHTML='';return}
+  const reg=await navigator.serviceWorker.ready.catch(()=>null);if(!reg){box.innerHTML='';return}
+  const sub=await reg.pushManager.getSubscription().catch(()=>null);
+  const denied=Notification.permission==='denied';
+  box.innerHTML=`<div class="pushbox small">${sub?'📲 <b>Phone pings are ON</b> for this device. Tags, recs and the rest will buzz your phone.':'📲 <b>Phone pings are OFF.</b> Want this lot to buzz your phone too? Totally optional, and you can switch it off any time.'}
+    ${denied?'<div>Your phone has blocked notifications for this site, so you’ll need to allow them in your browser or phone settings first.</div>':`<div><button class="btn ${sub?'alt':''}" id="pushTog">${sub?'Switch phone pings off':'Switch phone pings on'}</button></div>`}</div>`;
+  const b=$('#pushTog');if(!b)return;
+  b.onclick=async()=>{b.disabled=true;
+    try{
+      if(sub){await run('pushSub',sub.endpoint,false).catch(()=>{});await sub.unsubscribe();toast(pickL(['Phone pings off. Peace and quiet.','Muted. We’ll just sit here in the 🔔, sulking.']))}
+      else{
+        const p=await Notification.requestPermission();
+        if(p!=='granted'){toast('No worries, pings stay off.');return pushUI()}
+        await saveTok();
+        const s=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:vapidKey(D.vapid)});
+        try{await run('pushSub',s.endpoint,true)}catch(e){await s.unsubscribe().catch(()=>{});throw e}
+        toast(pickL(['Phone pings on. Brace yourself.','Done. Your phone now gets the goss too.']))}
+    }catch(e){if(e&&e.name)toast('Couldn’t switch that: '+(e.message||e.name))}
+    pushUI()};
+  if(sub)saveTok();
 }
 
 /* ---------- CSV ---------- */
