@@ -179,7 +179,7 @@ nav::-webkit-scrollbar{display:none}nav{scrollbar-width:none}
   </nav>
 </header>
 <main id="main"><div class="loading">Hauling your books in. Some of them are bloody heavy. 📚💪</div></main>
-<div class="foot"><button class="link" id="howBtn">🎬 How it works (7 min video)</button> · <button class="link" id="ideaBtn">💡 Can we have this awesome feature?</button></div>
+<div class="foot"><button class="link" id="howBtn">🎬 How it works (9 min video)</button> · <button class="link" id="ideaBtn">💡 Can we have this awesome feature?</button></div>
 <div class="scrim" id="scrim"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>
 
@@ -272,9 +272,9 @@ function welcome(){
    <div class="row" style="max-width:360px"><button class="btn pink" data-close>Let’s get bloody feral</button></div></div>`,'welcome');
 }
 const HOWTO='https://hanna809.github.io/unhinged-book-club/';
-function openHowTo(){openModal(`<h2>How it works 🎬</h2><p class="small">About 7 minutes, no sound, fake readers. Pink boxes show where each thing lives. Drag the slider to skip to the bit you want.</p>
-  <video controls playsinline preload="none" poster="${HOWTO}how-to-poster-v3.jpg" style="width:100%;max-width:360px;display:block;margin:0 auto;border-radius:16px;background:#2e0e22;aspect-ratio:390/844">
-  <source src="${HOWTO}how-to-v3.mp4" type="video/mp4"></video>`,'howto')}
+function openHowTo(){openModal(`<h2>How it works 🎬</h2><p class="small">About 9 minutes, no sound, fake readers. Pink boxes show where each thing lives. Drag the slider to skip to the bit you want.</p>
+  <video controls playsinline preload="none" poster="${HOWTO}how-to-poster-v4.jpg" style="width:100%;max-width:360px;display:block;margin:0 auto;border-radius:16px;background:#2e0e22;aspect-ratio:390/844">
+  <source src="${HOWTO}how-to-v4.mp4" type="video/mp4"></video>`,'howto')}
 document.addEventListener('click',e=>{if(e.target.closest('#howBtn,#howBtn2'))openHowTo()});
 /* ---------- audiobook hours countdown ---------- */
 function nextReset(day){const n=new Date(),t=new Date(n.getFullYear(),n.getMonth(),n.getDate());
