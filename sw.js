@@ -1,4 +1,4 @@
-/* The Unhinged Book Club service worker.
+/* The Unhinged Book Club service worker (v3).
    - Keeps the club installable as an app. Pages always come fresh from the network.
    - Phone notifications are opt-in from the 🔔 panel. Pushes carry no content: when one
      arrives, this asks the club what's new for this reader and shows that. */
@@ -24,7 +24,7 @@ self.addEventListener('push', e => e.waitUntil((async () => {
       }
     } catch (x) {}
   }
-  await self.registration.showNotification(title, { body, icon: 'icon-192.png', badge: 'icon-192.png', tag: 'bc', renotify: true });
+  await self.registration.showNotification(title, { body, icon: 'icon-192.png', badge: 'badge-96.png', tag: 'bc', renotify: true });
 })()));
 
 self.addEventListener('notificationclick', e => {
@@ -32,8 +32,7 @@ self.addEventListener('notificationclick', e => {
   e.waitUntil((async () => {
     const tok = await token();
     const url = self.registration.scope + '?' + (tok ? 'u=' + encodeURIComponent(tok) + '&' : '') + 'bell=1';
-    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const w of wins) { if (w.url.startsWith(self.registration.scope) && 'focus' in w) { try { await w.navigate(url); } catch (x) {} return w.focus(); } }
-    return self.clients.openWindow(url);
+    // Always open a fresh copy of the club at the 🔔: on Android this lands in the installed app if there is one
+    if (self.clients.openWindow) return self.clients.openWindow(url);
   })());
 });
