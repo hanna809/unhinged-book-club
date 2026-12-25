@@ -193,6 +193,10 @@ let D=null, view='shelves', who=null, stF='Reading', q='', sortBy='recent', serW
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=t=>String(t||'').toLowerCase().replace(/\(.*?\)/g,'').split(':')[0].replace(/&/g,'and').replace(/[^a-z0-9 ]/g,'').replace(/^(the|a|an) /,'').replace(/\s+/g,' ').trim();
+// Same person = same surname AND same first name (or matching initial). Surname alone mixed Stephen King into Britney King.
+function sameAuthor(a,b){const t=x=>String(x||'').split('&')[0].split(',')[0].toLowerCase().replace(/[^a-z\s]/g,' ').split(/\s+/).filter(Boolean);
+  const p=t(a),q=t(b);if(!p.length||!q.length||p[p.length-1]!==q[q.length-1])return false;if(p.length===1||q.length===1)return true;
+  const f=p[0],g=q[0];return f===g||(f.length===1&&g[0]===f)||(g.length===1&&f[0]===g)}
 const surname=a=>{const p=String(a||'').split('&')[0].trim().split(/\s+/);return (p[p.length-1]||'').toLowerCase().replace(/[^a-z]/g,'')};
 const toastUndo=(m,fn)=>{const t=$('#toast');t.innerHTML='';t.append(m+' ');const b=document.createElement('button');b.className='link';b.style.cssText='color:#ffb3d9;font-weight:800;padding:0 0 0 6px';b.textContent='Undo';b.onclick=async()=>{t.style.display='none';await fn()};t.append(b);t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',7000)};
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)};
@@ -299,7 +303,7 @@ async function openAuthor(a){
   openModal(`<h2>${esc(a)}</h2><p class="small">${pickL(['Fetching their entire bibliography. Stalker behaviour. Love that for you.','Hunting down every book. Hold your damn horses.','Rummaging through their back catalogue…'])}</p>`,'author');
   let list=[];try{list=await new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(rej).authorBooks(TOKEN,a))}catch(e){}
   if($('#modal').dataset.kind!=='author')return;
-  const sur=surname(a),mineB=Object.values(D.books).filter(b=>surname(firstAuthor(b.author))===sur);
+  const sur=surname(a),mineB=Object.values(D.books).filter(b=>sameAuthor(firstAuthor(b.author),a));
   const find=t=>mineB.find(b=>norm(b.title)===norm(t));
   const rows=list.map(x=>({...x,b:find(x.title)}));
   mineB.forEach(b=>{if(!rows.some(r=>r.b===b))rows.push({title:b.title,year:b.year,cover:b.cover,b})});
@@ -360,7 +364,7 @@ async function openNarrator(id,name){
       if(!j.items||j.items.length<100)break}catch(e){break}}}));
   if($('#modal').dataset.kind!=='narr')return;
   const rows=Object.values(all).map(r=>{const best=r.avs.sort((a,c)=>(c.isA-a.isA)||((a.w||999)-(c.w||999)))[0];
-    const b=Object.values(D.books).find(x=>norm(x.title)===norm(r.title)&&surname(firstAuthor(x.author))===surname(r.author));
+    const b=Object.values(D.books).find(x=>norm(x.title)===norm(r.title)&&sameAuthor(firstAuthor(x.author),r.author));
     return {...r,best,b,rank:best.isA?0:1}});
   rows.sort((x,y)=>(x.rank-y.rank)||((Number(y.year)||0)-(Number(x.year)||0)));
   const o=other();
