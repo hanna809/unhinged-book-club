@@ -129,6 +129,7 @@ header h1{transform:rotate(-1deg)}
 .btn.alt{background:#fff;color:var(--plum);border:1px solid var(--line)}
 .btn.pink{background:var(--pink)}
 .thread{display:flex;flex-direction:column;gap:10px;margin:12px 0}
+.spoil{cursor:pointer;background:#2e0e22;color:transparent;border-radius:8px;padding:8px 10px;position:relative;user-select:none}.spoil::after{content:'⚠️ Spoiler. Tap to show (on your own head be it)';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#ffb3d9;font-weight:800;font-size:13px;text-align:center;padding:0 8px}.spoil.show{background:none;color:inherit;cursor:auto;user-select:auto}.spoil.show::after{display:none}.sptag{display:inline-block;background:#ffe0ef;color:#9b1d5e;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:800;margin-left:6px}
 .msg{background:#fff;border:1px solid var(--line);border-left:4px solid var(--c);border-radius:12px;padding:10px 12px}
 .msg b{color:var(--c)}
 .msg .small{margin-left:6px}
@@ -200,7 +201,7 @@ function shape(d){
   const books={},shelf={},notes={};
   d.books.forEach(b=>books[b[0]]={id:b[0],title:b[1],author:b[2],series:b[3],no:b[4],cover:b[5],year:b[6],by:b[7],genres:(b[8]||'').split(',').map(x=>x.trim()).filter(Boolean)});
   d.shelf.forEach(s=>{(shelf[s[0]]=shelf[s[0]]||{})[s[1]]={status:s[2],format:s[3],started:s[4],finished:s[5],rating:s[6],review:s[7],updated:s[8]}});
-  d.notes.forEach(n=>(notes[n[1]]=notes[n[1]]||[]).push({id:n[0],from:n[2],to:n[3],type:n[4],text:n[5],at:n[6]}));
+  d.notes.forEach(n=>(notes[n[1]]=notes[n[1]]||[]).push({id:n[0],from:n[2],to:n[3],type:n[4],text:n[5],at:n[6],sp:!!n[7]}));
   const R={};d.readers.forEach(r=>R[r.key]=r);
   return {me:d.me,R,readers:d.readers,books,shelf,notes,bell:d.bell.map(b=>({id:b[0],type:b[1],book:b[2],text:b[3],from:b[4],at:b[5],read:b[6],extra:b[7]})).reverse(),
     series:d.series.map(s=>{let o=[];try{o=JSON.parse(s[2]||'[]')}catch(e){}return {name:s[0],author:s[1],order:o,up:s[3],upd:s[4],notes:s[5]}}),today:d.today};
@@ -374,8 +375,14 @@ async function checkLibby(id){
 
 /* Libby check for any title (used by the Series tab's next books) */
 const SLIB={};
+const LIBTTL=12*3600e3;
+function libSig(){const {libs}=libsFor();return libs.map(l=>l.key).sort().join(',')}
+function slibLoad(){try{const o=JSON.parse(localStorage.getItem('bc_slib')||'{}');if(o.sig!==libSig())return;const now=Date.now();Object.entries(o.m||{}).forEach(([k,v])=>{if(now-v.at<LIBTTL&&!SLIB[k])SLIB[k]=v})}catch(e){}}
+let slibT=0;function slibSave(){clearTimeout(slibT);slibT=setTimeout(()=>{try{const m={};Object.entries(SLIB).forEach(([k,v])=>{if(v.at&&!v.none)m[k]=v});localStorage.setItem('bc_slib',JSON.stringify({sig:libSig(),m}))}catch(e){}},800)}
+const slibKey=(t,a)=>norm(t)+'|'+norm(a||'');
+function libRank(t,a){const r=SLIB[slibKey(t,a)];return r&&r.rank!=null?Math.min(r.rank,2):2}
 async function libbyQuick(title,author){
-  const key=norm(title)+'|'+norm(author||'');if(SLIB[key])return SLIB[key];
+  const key=slibKey(title,author);if(SLIB[key])return SLIB[key];
   const {libs,borrowed}=libsFor();if(!libs.length)return SLIB[key]={none:1};
   const t=cleanTitle(title).split(':')[0],sur=surname(author||''),qy=t+' '+firstAuthor(author||'');
   const res=await Promise.all(libs.map(async l=>{try{
@@ -391,12 +398,24 @@ async function libbyQuick(title,author){
   if(!best.length)h=`<span class="small">🎧 Not at ${borrowed?esc(borrowed.name)+'’s':'your'} libraries yet.</span>`;
   else{const b=best[0],w=b.i.isAvailable?'<b style="color:#1d6b42">available now</b>':(b.i.estimatedWaitDays?'about '+(b.i.estimatedWaitDays>13?Math.round(b.i.estimatedWaitDays/7)+' weeks':b.i.estimatedWaitDays+' days')+' wait':'holds open');
     h=`<span class="small">🎧 <a target="_blank" rel="noopener" href="${link(b.l)}">${esc(b.l.name)}</a>${borrowed?' ('+esc(borrowed.name)+'’s)':''}: ${b.kind} ${w}${best.length>1?` · also at ${best.length-1} more`:''}</span>`}
-  return SLIB[key]={h};
+  const rank=!best.length?2:best[0].i.isAvailable?0:1;
+  SLIB[key]={h,rank,at:Date.now()};slibSave();return SLIB[key];
 }
 async function fillSeriesLibby(auto){
   const els=[...document.querySelectorAll('[data-slib]')].filter(e=>!e.dataset.done&&(!auto||e.dataset.auto));
-  for(let i=0;i<els.length;i+=3){await Promise.all(els.slice(i,i+3).map(async e=>{e.dataset.done=1;e.innerHTML='<span class="small">🎧 Checking Libby…</span>';
+  const before=els.map(e=>libRank(e.dataset.st,e.dataset.sa)).join();
+  for(let i=0;i<els.length;i+=3){await Promise.all(els.slice(i,i+3).map(async e=>{e.dataset.done=1;const c=SLIB[slibKey(e.dataset.st,e.dataset.sa)];if(!c)e.innerHTML='<span class="small">🎧 Checking Libby…</span>';
     const r=await libbyQuick(e.dataset.st,e.dataset.sa);if(r.none){e.innerHTML=`<button class="link" data-goto="faves">🎧 Add your libraries to see if it’s in</button>`;return}e.innerHTML=r.h}))}
+  resortOffer('serResort',before,els.map(e=>libRank(e.dataset.st,e.dataset.sa)).join());
+}
+function resortOffer(id,before,after){const box=document.getElementById(id);if(!box||before===after)return;
+  box.innerHTML=`<button class="btn pink sm" data-resort="1">🎧 Library results are in. Put the free-right-now ones on top</button>`}
+async function fillTbrLibby(){
+  const els=[...document.querySelectorAll('#main .grid [data-open]')];if(!els.length||!libsFor().libs.length)return;
+  const bk=e=>D.books[e.dataset.open];const before=els.map(e=>{const b=bk(e);return b?libRank(b.title,b.author):2}).join();
+  const badge=(e,r)=>{if(r.rank==null||e.querySelector('.lbg'))return;if(r.rank<2)e.insertAdjacentHTML('beforeend',`<span class="tag lbg ${r.rank?'soon':'out'}" style="margin-top:4px;align-self:flex-start">🎧 ${r.rank?'Library, with a wait':'Free at the library now'}</span>`)};
+  for(let i=0;i<els.length;i+=3){if(view!=='shelves')return;await Promise.all(els.slice(i,i+3).map(async e=>{const b=bk(e);if(!b)return;const r=await libbyQuick(b.title,b.author);if(!r.none)badge(e,r)}))}
+  resortOffer('tbrResort',before,els.map(e=>{const b=bk(e);return b?libRank(b.title,b.author):2}).join());
 }
 
 /* ---------- star predictions ---------- */
@@ -569,6 +588,8 @@ function vShelves(){
   const S=b=>(D.shelf[b.id]||{})[who]||{};
   const dt=s=>{const d=pd(s.finished||s.started);return Math.max(d,pd(s.updated))};
   list.sort(sortBy==='rating'?(a,b)=>(S(b).rating||0)-(S(a).rating||0):sortBy==='title'?(a,b)=>a.title.localeCompare(b.title):sortBy==='author'?(a,b)=>surname(a.author).localeCompare(surname(b.author)):(a,b)=>dt(S(b))-dt(S(a)));
+  const tbr=!q&&stF==='Want to read'&&sortBy==='recent'&&libsFor().libs.length;
+  if(tbr){slibLoad();list.sort((a,b)=>libRank(a.title,a.author)-libRank(b.title,b.author)||dt(S(b))-dt(S(a)))}
   const fin=s=>pd(s.finished);
   const byYear=!q&&stF==='Read'&&sortBy==='recent';
   if(byYear)list.sort((a,b)=>fin(S(b))-fin(S(a))||dt(S(b))-dt(S(a)));
@@ -585,8 +606,10 @@ function vShelves(){
   </div>
   ${q?`<div class="small" style="margin:0 0 8px">Searching all of ${who===D.me?'your':esc(D.R[who].name)+'’s'} shelves. Clear the search to go back to ${esc(stF)}.</div>`:''}
   <div class="bar">${ST.concat('All').map(s=>`<button class="chip ${s===stF&&!q?'on':''}" data-st="${s}">${s} ${s==='All'?total:(counts[s]||0)}</button>`).join('')}</div>
+  ${tbr&&list.length?`<p class="small" style="margin:0 0 8px">🎧 Books you can borrow free right now go first. Then ones with a wait. Then the rest, which you’ll have to pay for like a sucker.</p><div id="tbrResort" style="margin:0 0 8px"></div>`:''}
   ${list.length?`<div class="grid">${grid}</div>`:`<div class="empty">${pickL(['Nothing here. Tumbleweeds. 🌵','Empty. Like your excuses.','Crickets. Bloody crickets. 🦗'])}${who===D.me?' Tap “+ Add a book” to fix that.':''}</div>`}`;
   $('#sort').value=sortBy;
+  if(tbr)fillTbrLibby();
 }
 function clubHtml(){
   const link=k=>D.links.find(l=>l.key===k);
@@ -635,7 +658,8 @@ function seriesFor(k){
 }
 function vSeries(){
   const list=seriesFor(serWho);
-  const going=list.filter(s=>!s.done).sort((a,b)=>b.avg-a.avg),done=list.filter(s=>s.done);
+  slibLoad();const nr=s=>s.next&&!s.done?libRank(s.next.t,s.author):2;
+  const going=list.filter(s=>!s.done).sort((a,b)=>nr(a)-nr(b)||b.avg-a.avg),done=list.filter(s=>s.done);
   let autoN=0;
   const card=s=>{
     const fan=s.read.slice(-3).map((i,j)=>`<div class="cvw" style="left:${j*16}px;top:${j*4}px;transform:rotate(${(j-1)*6}deg)">${coverHtml(i.hit.b)}</div>`).join('');
@@ -648,13 +672,14 @@ function vSeries(){
       <div style="flex:1"><h3>${esc(s.name)}</h3><div class="small">${esc(s.author)}${s.avg?' · avg '+starsTxt(Math.round(s.avg*2)/2):''}</div>
       <div class="prog"><i style="width:${Math.round(s.read.length/Math.max(total,1)*100)}%"></i></div>
       <div class="small">Read ${s.read.length} of ${total} known</div><div style="margin-top:6px">${st}</div>
-      ${s.next&&!s.done?`<div style="margin-top:4px" data-slib="1" data-st="${esc(s.next.t)}" data-sa="${esc(s.author)}" ${autoN++<10?'data-auto="1"':''}><button class="link" data-slibgo="1">🎧 Is it at the library?</button></div>`:''}
+      ${s.next&&!s.done?`<div style="margin-top:4px" data-slib="1" data-st="${esc(s.next.t)}" data-sa="${esc(s.author)}" data-auto="1"><button class="link" data-slibgo="1">🎧 Is it at the library?</button></div>`:''}
       ${s.next&&s.up?`<div class="small" style="margin-top:4px">Then ${esc(s.up)}${s.upd?' ('+esc(s.upd)+')':''}</div>`:''}
       ${s.notes&&!s.done&&s.notes!=='Complete'?`<div class="small" style="margin-top:4px">${esc(s.notes)}</div>`:''}
       <button class="link" data-ser="${esc(s.name)}">Edit what’s coming</button></div></div>`;
   };
   $('#main').innerHTML=`<div class="bar"><div class="seg">${D.readers.map(r=>`<button data-swho="${esc(r.key)}" class="${r.key===serWho?'on':''}">${r.key===D.me?'My series':esc(r.name)+'’s'}</button>`).join('')}</div></div>
-   <p class="sub">Every series you’re emotionally hostage to, best-loved first. Add a series name to a book and it lands here. The 🔔 screams when the next one drops. 🎧 checks your libraries for the next book${(D.R[D.me].libraries||[]).length?'':` (borrowing someone else’s until you <button class="link" data-goto="faves">add your own</button>)`}.</p>
+   <p class="sub">Every series you’re emotionally hostage to. Next books that are free at the library right now go first, then best-loved. Add a series name to a book and it lands here. The 🔔 screams when the next one drops. 🎧 checks your libraries for the next book${(D.R[D.me].libraries||[]).length?'':` (borrowing someone else’s until you <button class="link" data-goto="faves">add your own</button>)`}.</p>
+   <div id="serResort" style="margin:0 0 10px"></div>
    ${done.length?`<p class="small" style="margin:0 0 10px"><button class="link" data-jump="serDone">✅ ${done.length} finished series are at the bottom ↓</button></p>`:''}
    ${going.length?`<div class="cards">${going.map(card).join('')}</div>`:'<div class="empty">No series yet. Commitment issues? Shocking. Add a series name to a book to start one.</div>'}
    ${done.length?`<h2 class="sec" id="serDone">✅ Finished series (you survived, somehow)</h2><p class="sub">Every book read and nothing else coming. Retired with honours. Put them out to pasture.</p><div class="cards">${done.map(card).join('')}</div>`:''}`;
@@ -711,8 +736,9 @@ function openBook(id){
     <div class="who">${D.readers.map(block).join('')}</div>
     <h2 class="sec" style="font-size:22px">Spill it</h2>
     <div class="thread">${notes.map(n=>`<div class="msg ${n.type==='rec'?'rec':''}" style="--c:${esc(col(n.from))}"><b>${esc((D.R[n.from]||{}).name||n.from)}</b>${n.type==='rec'?' recommended this':''}<span class="small">${esc(n.at)}</span>
-      ${n.from===D.me?`<button class="link small" style="float:right;padding:0" data-delnote="${esc(n.id)}">delete</button>`:''}<div style="white-space:pre-wrap">${esc(n.text)}</div></div>`).join('')||'<div class="small">Nobody’s said a damn thing yet. Be the chaos you want to see. Spoilers welcome.</div>'}</div>
-    <textarea id="nTx" rows="3" placeholder="Hot takes go here. Type @${esc(o.name)} to drag ${esc(o.name)} in"></textarea>
+      ${n.sp?'<span class="sptag">⚠️ spoiler</span>':''}${n.from===D.me?`<span style="float:right"><button class="link small" style="padding:0 0 0 8px" data-spnote="${esc(n.id)}" data-on="${n.sp?0:1}">${n.sp?'not a spoiler':'mark as spoiler'}</button><button class="link small" style="padding:0 0 0 8px" data-delnote="${esc(n.id)}">delete</button></span>`:''}<div style="white-space:pre-wrap" class="${n.sp&&n.from!==D.me?'spoil':''}" ${n.sp&&n.from!==D.me?'data-reveal="1"':''}>${esc(n.text)}</div></div>`).join('')||'<div class="small">Nobody’s said a damn thing yet. Be the chaos you want to see. Just don’t ruin the ending for everyone, you absolute menace.</div>'}</div>
+    <textarea id="nTx" rows="3" placeholder="Hot takes go here (no spoilers, you menace). Type @${esc(o.name)} to drag ${esc(o.name)} in"></textarea>
+    <label class="small" style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="nSp" style="width:auto"> ⚠️ Spoiler alert: hide it until they tap to read it</label>
     <div class="row"><button class="btn" id="nSend">Say it</button></div>`,'book');
   $('#modal').dataset.rating=(s[D.me]||{}).rating||'';
   showInfo(id);
@@ -860,11 +886,12 @@ async function importCSV(file){
 
 /* ---------- events ---------- */
 document.addEventListener('click',async e=>{
-  const t=e.target.closest('button,[data-open]');if(!t)return;const d=t.dataset;
+  const t=e.target.closest('button,[data-open],[data-reveal]');if(!t)return;const d=t.dataset;
   if(t.closest('#nav')&&d.v){view=d.v;render();return}
   if(d.close!==undefined){closeModal();return}
   if(d.open){openBook(d.open);return}
   if(d.share!==undefined&&t.dataset.on!==undefined){t.disabled=true;const on=t.dataset.on==='1',nm=((D.club.find(m=>m.key===d.share))||{}).name||'them';await run('setShare',d.share,on);if(d.bid)await run('markRead',[d.bid]).catch(()=>{});toast(on?pickL(['Offer sent to '+nm+'. If they say yes, you’ll see each other’s shelves.','Shared with '+nm+'. Brave.']):pickL(['Done. '+nm+' can’t see your shelves now. Ice cold. Savage.','Unshared. We don’t talk about '+nm+'.']));await load();if($('#modal').dataset.kind==='bell')openBell();return}
+  if(d.resort){render();scrollTo({top:0,behavior:'smooth'});return}
   if(d.slibgo){const box=t.closest('[data-slib]');if(box){delete box.dataset.done;box.dataset.auto='1';const r=await (async()=>{box.innerHTML='<span class="small">🎧 Checking Libby…</span>';return libbyQuick(box.dataset.st,box.dataset.sa)})();box.dataset.done=1;box.innerHTML=r.none?`<button class="link" data-goto="faves">🎧 Add your libraries to see if it’s in</button>`:r.h}return}
   if(d.hrping!==undefined){const on=d.hrping==='1';try{localStorage.setItem('bc_hrask_'+D.me,'no')}catch(e){}if(on){await run('setHoursPing',true);toast('Done. The 🔔 will yell on reset day.')}else toast('No worries. Change it any time by tapping your hours countdown.');return load()}
   if(d.jump){const x=document.getElementById(d.jump);if(x)x.scrollIntoView({behavior:'smooth',block:'start'});return}
@@ -893,6 +920,8 @@ document.addEventListener('click',async e=>{
   if(d.unfave){const a=d.unfave;
     if(t.dataset.armed!=='1'){t.dataset.armed='1';t.textContent='Sure? Tap again';t.classList.remove('alt');t.classList.add('pink');clearTimeout(t._h);t._h=setTimeout(()=>{t.dataset.armed='';t.textContent='Remove';t.classList.add('alt');t.classList.remove('pink')},4000);return}
     t.disabled=true;await run('toggleFave',a,false);await load();toastUndo('Removed '+a+'.',async()=>{await run('toggleFave',a,true);toast(a+' is back. Crisis averted.');await load()});return}
+  if(d.reveal&&t.classList.contains('spoil')){t.classList.add('show');delete t.dataset.reveal;return}
+  if(d.spnote){t.disabled=true;await run('setSpoiler',d.spnote,d.on==='1');toast(d.on==='1'?'Hidden behind a spoiler warning. Crisis averted.':'Spoiler warning removed. Living dangerously.');await load();return openBook(openId)}
   if(d.delnote){await run('deleteNote',d.delnote);return load()}
   if(d.bopen){run('markRead',[d.bid]);openBook(d.bopen);return}
   if(d.want){run('markRead',[d.bid]);openAdd(d.want);return}
@@ -920,7 +949,7 @@ document.addEventListener('click',async e=>{
     case 'mSave':return saveMine();
     case 'recBtn':return openRec();
     case 'rSend':{const tx=$('#rTx').value.trim()||'READ THIS. That’s it. That’s the whole damn message.';const to=($('#rTo')&&$('#rTo').value)||other().key;t.disabled=true;await run('addNote',openId,tx,to,'rec');toast(pickL(['Sent. '+D.R[to].name+' has been warned.','Delivered. No take-backs, no refunds.']));await load();return openBook(openId)}
-    case 'nSend':{const tx=$('#nTx').value.trim();if(!tx)return;t.disabled=true;await run('addNote',openId,tx,'','comment');await load();return openBook(openId)}
+    case 'nSend':{const tx=$('#nTx').value.trim();if(!tx)return;t.disabled=true;await run('addNote',openId,tx,'','comment',!!($('#nSp')&&$('#nSp').checked));await load();return openBook(openId)}
     case 'editBtn':return openEdit();
     case 'eSave':{t.disabled=true;await run('editBook',openId,{Title:$('#eT').value,Author:$('#eA').value,Series:$('#eS').value,No:$('#eN').value});toast('Saved');await load();return openBook(openId)}
     case 'eCover':{const b=D.books[openId];$('#covers').innerHTML='<div class="small">Looking…</div>';const r=await run('search',b.title+' by '+b.author);
