@@ -280,7 +280,7 @@ function nextReset(day){const n=new Date(),t=new Date(n.getFullYear(),n.getMonth
   const at=(y,m)=>new Date(y,m,Math.min(day,new Date(y,m+1,0).getDate()));
   let d=at(t.getFullYear(),t.getMonth());if(d<=t)d=at(t.getFullYear(),t.getMonth()+1);return Math.round((d-t)/864e5)}
 function renderHours(){
-  $('#hours').innerHTML=D.readers.map(r=>{const me=r.key===D.me,day=r.resetDay;
+  $('#hours').innerHTML=D.readers.filter(r=>r.key===D.me).map(r=>{const me=r.key===D.me,day=r.resetDay;
     if(!day)return me?`<button class="hr set" id="setHours">🎧 When does your Spotify renew? Tap to set it and get a countdown</button>`:`<span class="hr" style="--c:${esc(r.colour)}">🎧 ${esc(r.name)}: no reset day yet. Nag them.</span>`;
     const n=nextReset(day),txt=n===1?'tomorrow':`in ${n} days`;
     const quip=n<=2?pickL(['Binge mode: ON.','Use them or lose them, slacker.','Speed 2x. Go, go, GO.']):n>=27?pickL(['Fresh hours. Don’t piss them all away in a weekend.','Full tank. Pace yourself. (You bloody won’t.)']):'';
