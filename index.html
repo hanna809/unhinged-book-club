@@ -129,6 +129,7 @@ header h1{transform:rotate(-1deg)}
 .btn.alt{background:#fff;color:var(--plum);border:1px solid var(--line)}
 .btn.pink{background:var(--pink)}
 .thread{display:flex;flex-direction:column;gap:10px;margin:12px 0}
+.secbar{position:sticky;top:0;z-index:12;background:var(--bg);display:flex;gap:6px;overflow-x:auto;padding:8px 0;margin:0 0 10px;scrollbar-width:none}.secbar::-webkit-scrollbar{display:none}.secbar .chip{flex:none}.sechide{display:none!important}
 .spoil{cursor:pointer;background:#2e0e22;color:transparent;border-radius:8px;padding:8px 10px;position:relative;user-select:none}.spoil::after{content:'⚠️ Spoiler. Tap to show (on your own head be it)';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#ffb3d9;font-weight:800;font-size:13px;text-align:center;padding:0 8px}.spoil.show{background:none;color:inherit;cursor:auto;user-select:auto}.spoil.show::after{display:none}.sptag{display:inline-block;background:#ffe0ef;color:#9b1d5e;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:800;margin-left:6px}
 .msg{background:#fff;border:1px solid var(--line);border-left:4px solid var(--c);border-radius:12px;padding:10px 12px}
 .msg b{color:var(--c)}
@@ -175,7 +176,7 @@ nav::-webkit-scrollbar{display:none}nav{scrollbar-width:none}
     <button data-v="series"><i>🔗</i><b>Series</b><s>Series</s></button>
     <button data-v="pick"><i>🎲</i><b>Pick for me</b><s>Pick</s></button>
     <button data-v="year"><i>🏆</i><b>Year in Books</b><s>Year</s></button>
-    <button data-v="faves"><i>💘</i><b>Fave authors</b><s>Faves</s></button>
+    <button data-v="faves"><i>💘</i><b>Faves</b><s>Faves</s></button>
   </nav>
 </header>
 <main id="main"><div class="loading">Hauling your books in. Some of them are bloody heavy. 📚💪</div></main>
@@ -267,7 +268,7 @@ function welcome(){
     <li>🏆 <b>Year in Books:</b> your stats, goals and badges. Wrapped, but for nerds with no social life.</li>
     <li>🔔 <b>The bell:</b> tags, recs, new books from your faves, and the next book in your series. It will nag. You deserve it.</li>
    </ul>
-   ${D.me!=='hanna'?`<p>${(()=>{const w=D.R.hanna||others()[0];if(!w)return 'Your shelves are empty, which frankly is a cry for help.';return esc(w.name)+' has already logged '+Object.values(D.shelf).filter(s=>s[w.key]).length+' books, which frankly is a cry for help.'})()} Your move. Hit <b>+ Add a book</b>, or drag your Goodreads baggage in from the Fave authors tab. Don’t just sit there.</p>`:'<p>This is what your friends see on their first visit. Go on, send them the link, you antisocial gremlin.</p>'}
+   ${D.me!=='hanna'?`<p>${(()=>{const w=D.R.hanna||others()[0];if(!w)return 'Your shelves are empty, which frankly is a cry for help.';return esc(w.name)+' has already logged '+Object.values(D.shelf).filter(s=>s[w.key]).length+' books, which frankly is a cry for help.'})()} Your move. Hit <b>+ Add a book</b>, or drag your Goodreads baggage in from the Faves tab. Don’t just sit there.</p>`:'<p>This is what your friends see on their first visit. Go on, send them the link, you antisocial gremlin.</p>'}
    <p>🎬 <button class="link" id="howBtn2" style="padding:0">Watch the how-to video</button> (no sound, so watch it on the loo. We know you will. We don’t judge. Much).</p>
    <div class="row" style="max-width:360px"><button class="btn pink" data-close>Let’s get bloody feral</button></div></div>`,'welcome');
 }
@@ -671,7 +672,34 @@ function vYear(){
 function render(){
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
   ({shelves:vShelves,together:vTogether,series:vSeries,faves:vFaves,pick:vPick,year:vYear})[view]();
+  sectionize();
 }
+/* Long tabs get a sticky row of buttons that shows one section at a time (remembered per tab) */
+const SECS={faves:{list:[[/fave authors/i,'✍️ Authors'],[/narrators/i,'🎙️ Narrators'],[/libraries/i,'🎧 Libraries'],[/goodreads/i,'📥 Goodreads']]},
+  together:{top:'💞 Match',list:[[/begging/i,'💌 Recs'],[/both read/i,'🤝 Both read'],[/want-to-read/i,'👀 Both TBR'],[/loved these/i,'💘 They loved'],[/book people/i,'👯 Your people']]},
+  year:{top:'📊 Stats',list:[[/five-star/i,'⭐ Five-stars'],[/badges/i,'🏅 Badges']]},
+  series:{top:'📚 Ongoing',list:[[/finished series/i,'✅ Finished']]}};
+function sectionize(){
+  const cfg=SECS[view],m=$('#main');m._secs=null;if(!cfg)return;
+  const groups=[];let cur=null;
+  [...m.children].forEach(el=>{
+    if(el.matches('h2.sec')){const hit=cfg.list.find(([re])=>re.test(el.textContent));if(hit){cur={label:hit[1],els:[]};groups.push(cur)}}
+    if(!cur){if(!cfg.top||el.querySelector('[data-pal],[data-ywho],[data-swho]'))return;cur={label:cfg.top,els:[]};groups.push(cur)}
+    cur.els.push(el)});
+  if(groups.length<2)return;
+  let act=null;try{act=localStorage.getItem('bc_sec_'+view)}catch(e){}
+  if(!groups.some(g=>g.label===act))act=groups[0].label;
+  const bar=document.createElement('div');bar.className='secbar';
+  bar.innerHTML=groups.map(g=>`<button class="chip" data-secgo="${esc(g.label)}">${esc(g.label)}</button>`).join('');
+  groups[0].els[0].before(bar);m._secs={groups,bar};showSec(act,true);
+}
+function showSec(label,quiet){const S=$('#main')._secs;if(!S)return false;const g=S.groups.find(x=>x.label===label);if(!g)return false;
+  try{localStorage.setItem('bc_sec_'+view,label)}catch(e){}
+  S.groups.forEach(x=>x.els.forEach(e=>e.classList.toggle('sechide',x!==g)));
+  S.bar.querySelectorAll('[data-secgo]').forEach(b=>b.classList.toggle('on',b.dataset.secgo===label));
+  if(!quiet){const y=S.bar.getBoundingClientRect().top;if(y<0)scrollBy({top:y-4})}
+  return true}
+function secOf(el){const S=$('#main')._secs;if(!S)return null;const g=S.groups.find(x=>x.els.some(e=>e===el||e.contains(el)));return g?g.label:null}
 function vShelves(){
   const list=Object.values(D.books).filter(b=>{const s=(D.shelf[b.id]||{})[who];if(!s)return false;if(!q&&stF!=='All'&&s.status!==stF)return false;
     if(q){const t=(b.title+' '+b.author+' '+(b.series||'')).toLowerCase();if(!t.includes(q.toLowerCase()))return false}
@@ -774,7 +802,6 @@ function vSeries(){
   $('#main').innerHTML=`<div class="bar"><div class="seg">${D.readers.map(r=>`<button data-swho="${esc(r.key)}" class="${r.key===serWho?'on':''}">${r.key===D.me?'My series':esc(r.name)+'’s'}</button>`).join('')}</div></div>
    <p class="sub">Every series you’re emotionally hostage to. Next books that are free at the library right now go first, then best-loved. Add a series name to a book and it lands here. The 🔔 screams when the next one drops. 🎧 checks your libraries for the next book${(D.R[D.me].libraries||[]).length?'':` (borrowing someone else’s until you <button class="link" data-goto="faves">add your own</button>)`}.</p>
    <div id="serResort" style="margin:0 0 10px"></div>
-   ${done.length?`<p class="small" style="margin:0 0 10px"><button class="link" data-jump="serDone">✅ ${done.length} finished series are at the bottom ↓</button></p>`:''}
    ${going.length?`<div class="cards">${going.map(card).join('')}</div>`:'<div class="empty">No series yet. Commitment issues? Shocking. Add a series name to a book to start one.</div>'}
    ${done.length?`<h2 class="sec" id="serDone">✅ Finished series (you survived, somehow)</h2><p class="sub">Every book read and nothing else coming. Retired with honours. Put them out to pasture.</p><div class="cards">${done.map(card).join('')}</div>`:''}`;
   fillSeriesLibby(true);
@@ -993,8 +1020,9 @@ document.addEventListener('click',async e=>{
   if(d.resort){render();scrollTo({top:0,behavior:'smooth'});return}
   if(d.slibgo){const box=t.closest('[data-slib]');if(box){delete box.dataset.done;box.dataset.auto='1';const r=await (async()=>{box.innerHTML='<span class="small">🎧 Checking Libby…</span>';return libbyQuick(box.dataset.st,box.dataset.sa)})();box.dataset.done=1;box.innerHTML=r.none?`<button class="link" data-goto="faves">🎧 Add your libraries to see if it’s in</button>`:r.h}return}
   if(d.hrping!==undefined){const on=d.hrping==='1';try{localStorage.setItem('bc_hrask_'+D.me,'no')}catch(e){}if(on){await run('setHoursPing',true);toast('Done. The 🔔 will yell on reset day.')}else toast('No worries. Change it any time by tapping your hours countdown.');return load()}
-  if(d.jump){const x=document.getElementById(d.jump);if(x)x.scrollIntoView({behavior:'smooth',block:'start'});return}
-  if(d.goto){view=d.goto;render();setTimeout(()=>{const x=$('#libIn');if(x){x.scrollIntoView({behavior:'smooth',block:'center'});x.focus()}},50);return}
+  if(d.secgo){showSec(d.secgo);return}
+  if(d.jump){const x=document.getElementById(d.jump);if(x){const g=secOf(x);if(g&&showSec(g))return;x.scrollIntoView({behavior:'smooth',block:'start'})}return}
+  if(d.goto){view=d.goto;try{if(d.goto==='faves')localStorage.setItem('bc_sec_faves','🎧 Libraries')}catch(e){}render();setTimeout(()=>{const x=$('#libIn');if(x){x.scrollIntoView({behavior:'smooth',block:'center'});x.focus()}},50);return}
   if(d.pal){pal=d.pal;try{localStorage.setItem('bc_pal_'+D.me,pal)}catch(e){}render();return}
   if(d.copylink){const u=SITE+'?u='+d.copylink,nm=d.cname||'';if(navigator.share&&d.nshare){try{await navigator.share({title:'The Unhinged Book Club',text:'Your private link to the Unhinged Book Club. Don’t share it, it’s basically your password. Seriously, don’t be a dick about it.',url:u})}catch(e){}return}try{await navigator.clipboard.writeText(u);toast('Copied '+nm+'’s link. Send it to them and nobody else.')}catch(e){prompt('Copy this link',u)}return}
   if(d.who){who=d.who;render();return}
