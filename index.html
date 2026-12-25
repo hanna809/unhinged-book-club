@@ -218,6 +218,7 @@ async function load(){
   renderHours();
   welcome();
   render();renderBell();
+  if(!load.done)history.replaceState({v:view},'');
   if(!load.done&&/[?&]bell=1/.test(location.search)&&!$('#scrim').classList.contains('open'))openBell();load.done=1;
   if(openId&&$('#scrim').classList.contains('open')&&$('#modal').dataset.kind==='book')openBook(openId);
 }
@@ -701,7 +702,7 @@ function showSec(label,quiet){const S=$('#main')._secs;if(!S)return false;const 
   try{localStorage.setItem('bc_sec_'+view,label)}catch(e){}
   S.groups.forEach(x=>x.els.forEach(e=>e.classList.toggle('sechide',x!==g)));
   S.bar.querySelectorAll('[data-secgo]').forEach(b=>b.classList.toggle('on',b.dataset.secgo===label));
-  if(!quiet){const y=S.bar.getBoundingClientRect().top;if(y<0)scrollBy({top:y-4})}
+  if(!quiet){navPush(label);const y=S.bar.getBoundingClientRect().top;if(y<0)scrollBy({top:y-4})}
   return true}
 function secOf(el){const S=$('#main')._secs;if(!S)return null;const g=S.groups.find(x=>x.els.some(e=>e===el||e.contains(el)));return g?g.label:null}
 function vShelves(){
@@ -832,8 +833,32 @@ function vFaves(){
 }
 
 /* ---------- book modal ---------- */
-function openModal(html,kind){const m=$('#modal');m.innerHTML='<button class="x" data-close aria-label="Close">×</button>'+html;m.dataset.kind=kind||'';$('#scrim').classList.add('open');document.body.style.overflow='hidden'}
-function closeModal(){const v=document.querySelector('#modal video');if(v)v.pause();$('#scrim').classList.remove('open');document.body.style.overflow='';openId=null}
+/* Phone back button: closes the pop-up (one layer at a time), then goes back through tabs/sections, then leaves the app.
+   One history entry stands for "a pop-up is open"; the layers underneath are kept here. URL never changes, so ?u= stays. */
+let mStack=[],mEntry=false,skipPop=0,backArmed=0;
+const modalOpen=()=>$('#scrim').classList.contains('open');
+function openModal(html,kind){const m=$('#modal');
+  const id=(kind||'')+'|'+((String(html).match(/<h2[^>]*>([\s\S]*?)<\/h2>/)||[])[1]||'');
+  if(modalOpen()&&m.dataset.mid&&m.dataset.mid!==id)mStack.push({html:m.innerHTML,ds:{...m.dataset},openId});
+  m.innerHTML='<button class="x" data-close aria-label="Close">×</button>'+html;Object.keys(m.dataset).forEach(k=>delete m.dataset[k]);m.dataset.kind=kind||'';m.dataset.mid=id;
+  $('#scrim').classList.add('open');document.body.style.overflow='hidden';
+  if(!mEntry){history.pushState({m:1},'');mEntry=true}}
+function closeModal(fromPop){const v=document.querySelector('#modal video');if(v)v.pause();$('#scrim').classList.remove('open');document.body.style.overflow='';openId=null;mStack=[];
+  if(fromPop!==true&&mEntry){mEntry=false;skipPop++;history.back()}else if(fromPop===true)mEntry=false}
+function navPush(sec){if(navPush.off)return;history.pushState({v:view,sec:sec||null},'')}
+addEventListener('popstate',e=>{
+  if(skipPop){skipPop--;if(modalOpen()&&!mEntry){history.pushState({m:1},'');mEntry=true}return}
+  if(modalOpen()){mEntry=false;const m=$('#modal');
+    const typed=[...m.querySelectorAll('textarea')].some(t=>t.value.trim()&&t.value!==t.defaultValue);
+    if(typed&&Date.now()-backArmed>4000){backArmed=Date.now();history.pushState({m:1},'');mEntry=true;return toast('You’ve got unsent words in there. Press back again to bin them.')}
+    const prev=mStack.pop();
+    if(prev){const v=m.querySelector('video');if(v)v.pause();m.innerHTML=prev.html;Object.keys(m.dataset).forEach(k=>delete m.dataset[k]);Object.assign(m.dataset,prev.ds);openId=prev.openId;
+      history.pushState({m:1},'');mEntry=true;if(prev.ds.kind==='book'&&openId)openBook(openId);return}
+    return closeModal(true)}
+  const st=e.state||{};if(!D)return;
+  if(st.sec)try{localStorage.setItem('bc_sec_'+(st.v||'shelves'),st.sec)}catch(err){}
+  view=st.v||'shelves';navPush.off=1;render();navPush.off=0;scrollTo({top:0});
+});
 function rateHtml(k,r,edit){
   r=Number(r)||0;
   return `<div class="rate" ${edit?'':'aria-disabled="true"'}>${[1,2,3,4,5].map(i=>{const fill=r>=i?100:r>=i-.5?50:0;
@@ -1017,7 +1042,7 @@ async function importCSV(file){
 /* ---------- events ---------- */
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button,[data-open],[data-reveal]');if(!t)return;const d=t.dataset;
-  if(t.closest('#nav')&&d.v){view=d.v;render();return}
+  if(t.closest('#nav')&&d.v){if(d.v!==view){view=d.v;render();navPush()}else render();return}
   if(d.close!==undefined){closeModal();return}
   if(d.open){openBook(d.open);return}
   if(d.share!==undefined&&t.dataset.on!==undefined){t.disabled=true;const on=t.dataset.on==='1',nm=((D.club.find(m=>m.key===d.share))||{}).name||'them';await run('setShare',d.share,on);if(d.bid)await run('markRead',[d.bid]).catch(()=>{});toast(on?pickL(['Offer sent to '+nm+'. If they say yes, you’ll see each other’s shelves.','Shared with '+nm+'. Brave.']):pickL(['Done. '+nm+' can’t see your shelves now. Ice cold. Savage.','Unshared. We don’t talk about '+nm+'.']));await load();if($('#modal').dataset.kind==='bell')openBell();return}
@@ -1026,7 +1051,7 @@ document.addEventListener('click',async e=>{
   if(d.hrping!==undefined){const on=d.hrping==='1';try{localStorage.setItem('bc_hrask_'+D.me,'no')}catch(e){}if(on){await run('setHoursPing',true);toast('Done. The 🔔 will yell on reset day.')}else toast('No worries. Change it any time by tapping your hours countdown.');return load()}
   if(d.secgo){showSec(d.secgo);return}
   if(d.jump){const x=document.getElementById(d.jump);if(x){const g=secOf(x);if(g&&showSec(g))return;x.scrollIntoView({behavior:'smooth',block:'start'})}return}
-  if(d.goto){view=d.goto;try{if(d.goto==='faves')localStorage.setItem('bc_sec_faves','🎧 Libraries')}catch(e){}render();setTimeout(()=>{const x=$('#libIn');if(x){x.scrollIntoView({behavior:'smooth',block:'center'});x.focus()}},50);return}
+  if(d.goto){view=d.goto;try{if(d.goto==='faves')localStorage.setItem('bc_sec_faves','🎧 Libraries')}catch(e){}render();navPush('🎧 Libraries');setTimeout(()=>{const x=$('#libIn');if(x){x.scrollIntoView({behavior:'smooth',block:'center'});x.focus()}},50);return}
   if(d.pal){pal=d.pal;try{localStorage.setItem('bc_pal_'+D.me,pal)}catch(e){}render();return}
   if(d.copylink){const u=SITE+'?u='+d.copylink,nm=d.cname||'';if(navigator.share&&d.nshare){try{await navigator.share({title:'The Unhinged Book Club',text:'Your private link to the Unhinged Book Club. Don’t share it, it’s basically your password. Seriously, don’t be a dick about it.',url:u})}catch(e){}return}try{await navigator.clipboard.writeText(u);toast('Copied '+nm+'’s link. Send it to them and nobody else.')}catch(e){prompt('Copy this link',u)}return}
   if(d.who){who=d.who;render();return}
