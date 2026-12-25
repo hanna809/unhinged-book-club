@@ -192,6 +192,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=t=>String(t||'').toLowerCase().replace(/\(.*?\)/g,'').split(':')[0].replace(/&/g,'and').replace(/[^a-z0-9 ]/g,'').replace(/^(the|a|an) /,'').replace(/\s+/g,' ').trim();
 const surname=a=>{const p=String(a||'').split('&')[0].trim().split(/\s+/);return (p[p.length-1]||'').toLowerCase().replace(/[^a-z]/g,'')};
+const toastUndo=(m,fn)=>{const t=$('#toast');t.innerHTML='';t.append(m+' ');const b=document.createElement('button');b.className='link';b.style.cssText='color:#ffb3d9;font-weight:800;padding:0 0 0 6px';b.textContent='Undo';b.onclick=async()=>{t.style.display='none';await fn()};t.append(b);t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',7000)};
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)};
 const run=(fn,...a)=>new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(e=>{toast(pickL(['Well, that exploded: ','Gremlins in the system: ','Rude. Something broke: '])+(e.message||e));rej(e)})[fn](TOKEN,...a));
 
@@ -283,11 +284,14 @@ function renderHours(){
     if(!day)return me?`<button class="hr set" id="setHours">🎧 When does your Spotify renew? Tap to set it and get a countdown</button>`:`<span class="hr" style="--c:${esc(r.colour)}">🎧 ${esc(r.name)}: no reset day yet. Nag them.</span>`;
     const n=nextReset(day),txt=n===1?'tomorrow':`in ${n} days`;
     const quip=n<=2?pickL(['Binge mode: ON.','Use them or lose them.','Speed 2x, go go go.']):n>=27?pickL(['Fresh hours. Don’t blow them all at once.','Full tank. Pace yourself. (You won’t.)']):'';
-    return `<${me?'button id="setHours"':'span'} class="hr" style="--c:${esc(r.colour)}">🎧 ${me?'Your':esc(r.name)+'’s'} hours reset ${txt}${quip?' · '+quip:''}</${me?'button':'span'}>`}).join('');
+    return `<${me?'button id="setHours"':'span'} class="hr" style="--c:${esc(r.colour)}">🎧 ${me?'Your':esc(r.name)+'’s'} hours reset ${txt}${quip?' · '+quip:''}${me&&r.hoursPing?' · 🔔 on':''}</${me?'button':'span'}>`}).join('')+hoursAsk();
 }
 function openHours(){const d=D.R[D.me].resetDay||'';
   openModal(`<h2>🎧 Audiobook hours reset</h2><p class="small">Which day of the month does your Spotify audiobook time renew? Look in Spotify under Settings → Account, or check when you’re charged. If it’s the 29th, 30th or 31st, short months count down to the last day.</p>
-   <div class="row" style="max-width:320px"><input type="number" id="hrIn" min="1" max="31" value="${esc(d)}" placeholder="e.g. 23"><button class="btn" id="hrSave">Save</button></div>`,'hours')}
+   <div class="row" style="max-width:320px"><input type="number" id="hrIn" min="1" max="31" value="${esc(d)}" placeholder="e.g. 23"><button class="btn" id="hrSave">Save</button></div>
+   <label class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="hrPing" style="width:auto" ${D.R[D.me].hoursPing?'checked':''}> Remind me in the 🔔 the day my hours reset (and on my phone, if phone pings are on)</label>`,'hours')}
+function hoursAsk(){const me=D.R[D.me];if(!me||!me.resetDay||me.hoursPing)return '';let no=false;try{no=localStorage.getItem('bc_hrask_'+D.me)==='no'}catch(e){}if(no)return '';
+  return `<div class="hr" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">🔔 Want a reminder the day your hours reset? <button class="link" data-hrping="1" style="color:#ffb3d9;font-weight:800">Yes please</button><button class="link" data-hrping="0" style="color:#fff;opacity:.7">No thanks</button></div>`}
 /* ---------- author pages ---------- */
 async function openAuthor(a){
   openModal(`<h2>${esc(a)}</h2><p class="small">${pickL(['Fetching their entire bibliography. Stalker behaviour.','Hunting down every book. Hold please.','Rummaging through their back catalogue…'])}</p>`,'author');
@@ -651,8 +655,9 @@ function vSeries(){
   };
   $('#main').innerHTML=`<div class="bar"><div class="seg">${D.readers.map(r=>`<button data-swho="${esc(r.key)}" class="${r.key===serWho?'on':''}">${r.key===D.me?'My series':esc(r.name)+'’s'}</button>`).join('')}</div></div>
    <p class="sub">Every series you’re emotionally hostage to, best-loved first. Add a series name to a book and it lands here. The 🔔 screams when the next one drops. 🎧 checks your libraries for the next book${(D.R[D.me].libraries||[]).length?'':` (borrowing someone else’s until you <button class="link" data-goto="faves">add your own</button>)`}.</p>
+   ${done.length?`<p class="small" style="margin:0 0 10px"><button class="link" data-jump="serDone">✅ ${done.length} finished series are at the bottom ↓</button></p>`:''}
    ${going.length?`<div class="cards">${going.map(card).join('')}</div>`:'<div class="empty">No series yet. Commitment issues? Add a series name to a book to start one.</div>'}
-   ${done.length?`<h2 class="sec">Finished series (survived)</h2><div class="cards">${done.map(card).join('')}</div>`:''}`;
+   ${done.length?`<h2 class="sec" id="serDone">✅ Finished series (you survived)</h2><p class="sub">Every book read and nothing else coming. Retired with honours.</p><div class="cards">${done.map(card).join('')}</div>`:''}`;
   fillSeriesLibby(true);
 }
 function vFaves(){
@@ -790,7 +795,7 @@ function openPick(r){
 function renderBell(){
   const n=D.bell.filter(b=>!b.read).length;const c=$('#bellCount');c.hidden=!n;c.textContent=n>99?'99+':n;
 }
-const ICON={idea:'💡',join:'👋',shareask:'🤝',shareok:'🎉',rec:'💌',tag:'🏷️',comment:'💬',finish:'✅',author:'✍️',series:'📚'};
+const ICON={hours:'🎧',idea:'💡',join:'👋',shareask:'🤝',shareok:'🎉',rec:'💌',tag:'🏷️',comment:'💬',finish:'✅',author:'✍️',series:'📚'};
 function openBell(){
   openModal(`<h2>The goss 🔔</h2><div class="row" style="justify-content:flex-end;max-width:none"><button class="btn alt" id="readAll" style="flex:none">Mark all read (I saw, I saw)</button></div>
   <div id="pushBox"></div>
@@ -861,6 +866,8 @@ document.addEventListener('click',async e=>{
   if(d.open){openBook(d.open);return}
   if(d.share!==undefined&&t.dataset.on!==undefined){t.disabled=true;const on=t.dataset.on==='1',nm=((D.club.find(m=>m.key===d.share))||{}).name||'them';await run('setShare',d.share,on);if(d.bid)await run('markRead',[d.bid]).catch(()=>{});toast(on?pickL(['Offer sent to '+nm+'. If they say yes, you’ll see each other’s shelves.','Shared with '+nm+'. Brave.']):pickL(['Done. '+nm+' can’t see your shelves now. Ice cold.','Unshared. We don’t talk about '+nm+'.']));await load();if($('#modal').dataset.kind==='bell')openBell();return}
   if(d.slibgo){const box=t.closest('[data-slib]');if(box){delete box.dataset.done;box.dataset.auto='1';const r=await (async()=>{box.innerHTML='<span class="small">🎧 Checking Libby…</span>';return libbyQuick(box.dataset.st,box.dataset.sa)})();box.dataset.done=1;box.innerHTML=r.none?`<button class="link" data-goto="faves">🎧 Add your libraries to see if it’s in</button>`:r.h}return}
+  if(d.hrping!==undefined){const on=d.hrping==='1';try{localStorage.setItem('bc_hrask_'+D.me,'no')}catch(e){}if(on){await run('setHoursPing',true);toast('Done. The 🔔 will yell on reset day.')}else toast('No worries. Change it any time by tapping your hours countdown.');return load()}
+  if(d.jump){const x=document.getElementById(d.jump);if(x)x.scrollIntoView({behavior:'smooth',block:'start'});return}
   if(d.goto){view=d.goto;render();setTimeout(()=>{const x=$('#libIn');if(x){x.scrollIntoView({behavior:'smooth',block:'center'});x.focus()}},50);return}
   if(d.pal){pal=d.pal;try{localStorage.setItem('bc_pal_'+D.me,pal)}catch(e){}render();return}
   if(d.copylink){const u=SITE+'?u='+d.copylink,nm=d.cname||'';if(navigator.share&&d.nshare){try{await navigator.share({title:'The Unhinged Book Club',text:'Your private link to the Unhinged Book Club. Don’t share it, it’s basically your password.',url:u})}catch(e){}return}try{await navigator.clipboard.writeText(u);toast('Copied '+nm+'’s link. Send it to them and nobody else.')}catch(e){prompt('Copy this link',u)}return}
@@ -883,7 +890,9 @@ document.addEventListener('click',async e=>{
   if(d.rate!==undefined){const m=$('#modal');let v=Number(d.rate);if(v){const r=t.getBoundingClientRect();if(e.clientX-r.left<r.width/2)v-=.5}m.dataset.rating=v||'';
     {const rr=t.closest('.rate'),nx=rr.nextElementSibling;if(nx&&nx.classList.contains('halfhint'))nx.remove();rr.outerHTML=rateHtml(D.me,v,true)}return}
   if(d.pick){openPick(results[+d.pick]);return}
-  if(d.unfave){await run('toggleFave',d.unfave,false);toast('Removed');return load()}
+  if(d.unfave){const a=d.unfave;
+    if(t.dataset.armed!=='1'){t.dataset.armed='1';t.textContent='Sure? Tap again';t.classList.remove('alt');t.classList.add('pink');clearTimeout(t._h);t._h=setTimeout(()=>{t.dataset.armed='';t.textContent='Remove';t.classList.add('alt');t.classList.remove('pink')},4000);return}
+    t.disabled=true;await run('toggleFave',a,false);await load();toastUndo('Removed '+a+'.',async()=>{await run('toggleFave',a,true);toast(a+' is back. Crisis averted.');await load()});return}
   if(d.delnote){await run('deleteNote',d.delnote);return load()}
   if(d.bopen){run('markRead',[d.bid]);openBook(d.bopen);return}
   if(d.want){run('markRead',[d.bid]);openAdd(d.want);return}
@@ -896,7 +905,7 @@ document.addEventListener('click',async e=>{
       const cur=(D.R[D.me].libraries||[]).filter(l=>l.key!==k);cur.push({key:k,name:name.replace(/ (Libraries|Library Service|City Libraries|Library)$/i,'')});
       await run('setLibraries',cur);toast('Added '+name);return load()}
     case 'setHours':return openHours();
-    case 'hrSave':{const v=Number($('#hrIn').value)||0;if(v<0||v>31)return toast('A day of the month, babe. 1 to 31.');t.disabled=true;await run('setResetDay',v);toast(v?'Countdown set. The clock is ticking ⏳':'Countdown removed');closeModal();return load()}
+    case 'hrSave':{const v=Number($('#hrIn').value)||0;if(v<0||v>31)return toast('A day of the month, babe. 1 to 31.');t.disabled=true;await run('setResetDay',v);const hp=!!($('#hrPing')&&$('#hrPing').checked);if(hp!==!!D.R[D.me].hoursPing)await run('setHoursPing',hp);try{localStorage.setItem('bc_hrask_'+D.me,'no')}catch(e){}toast(v?'Countdown set. The clock is ticking ⏳':'Countdown removed');closeModal();return load()}
     case 'pickBtn':pickTried=true;doPick();return render();
     case 'libBtn':delete LIBC[openId];return checkLibby(openId);
     case 'gSave':{const v=Number($('#modal').dataset.guess||0);if(!v)return toast('Tap some stars first, psychic.');t.disabled=true;await run('guess',openId,t.dataset.gto||other().key,v);toast('Locked in 🔮 No peeking.');await load();return openBook(openId)}
