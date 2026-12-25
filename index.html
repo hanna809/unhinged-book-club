@@ -3,6 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="robots" content="noindex">
+<!-- App install: no start_url in the manifest on purpose, so each person's home-screen icon keeps their own ?u= link -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#5a1f45">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Book Club">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));</script>
 <script>
 /* Talks to the book club's Google Apps Script over fetch, so Google's multi-account bug can't break the link */
 (function(){const EXEC='https://script.google.com/macros/s/AKfycbxB6QLVm6P1Uo1j4dKIAA9v3HUlLAjQdRqBvOxv6VQUWKkfbRmSi7AUuV8CxYuWkLw/exec';
@@ -37,7 +47,7 @@ nav button{background:none;border:0;color:#fff;opacity:.75;padding:12px 14px;bor
 nav button.on{opacity:1;border-color:var(--pink)}
 main{max-width:1240px;margin:0 auto;padding:16px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
-.seg{display:flex;background:#fff;border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg{display:flex;background:#fff;border:1px solid var(--line);border-radius:999px;padding:3px;max-width:100%;overflow-x:auto;scrollbar-width:none}.seg::-webkit-scrollbar{display:none}.seg button{white-space:nowrap}
 .seg button{border:0;background:none;border-radius:999px;padding:8px 14px;font-weight:600;color:var(--soft);min-height:38px}
 .seg button.on{background:var(--plum);color:#fff}
 .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 12px;font-weight:600;color:var(--soft);min-height:38px}
@@ -130,6 +140,7 @@ header h1{transform:rotate(-1deg)}
 .bellitem .ic{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:18px;background:#f6e9f0}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;display:none;z-index:40}
 .loading{padding:60px 16px;text-align:center;color:var(--soft)}
+.foot{text-align:center;padding:0 16px 28px}.foot .link{font-weight:700;color:var(--plum)}
 :focus-visible{outline:3px solid var(--pink);outline-offset:2px}
 nav button i{font-style:normal;margin-right:6px}nav button s{display:none;text-decoration:none}
 nav::-webkit-scrollbar{display:none}nav{scrollbar-width:none}
@@ -139,7 +150,8 @@ nav::-webkit-scrollbar{display:none}nav{scrollbar-width:none}
  nav button.on{border-color:var(--pink)}
  nav button i{font-size:20px;margin:0}nav button b{display:none}nav button s{display:block}
  header{padding-bottom:12px}
- main{padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+ main{padding-bottom:16px}
+ .foot{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
  .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
  .top{gap:8px}.top h1{flex-basis:100%;order:0}
  .iconbtn.add{flex:1;justify-content:center}
@@ -165,6 +177,7 @@ nav::-webkit-scrollbar{display:none}nav{scrollbar-width:none}
   </nav>
 </header>
 <main id="main"><div class="loading">Fetching books. Some of them are heavy. 📚💪</div></main>
+<div class="foot"><button class="link" id="ideaBtn">💡 Can we have this awesome feature?</button></div>
 <div class="scrim" id="scrim"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>
 
@@ -191,16 +204,22 @@ function shape(d){
     series:d.series.map(s=>{let o=[];try{o=JSON.parse(s[2]||'[]')}catch(e){}return {name:s[0],author:s[1],order:o,up:s[3],upd:s[4],notes:s[5]}}),today:d.today};
 }
 async function load(){
-  const d=await run('getAll');D=shape(d);
+  const d=await run('getAll');D=shape(d);D.links=d.links||[];D.club=d.club||[];pickPal();
   if(!who){who=D.me;serWho=D.me}
-  const other=D.readers.find(r=>r.key!==D.me);
-  $('#hello').textContent=pickL(['Hi '+D.R[D.me].name+'. Touch grass? Never heard of her.','Welcome back, '+D.R[D.me].name+'. The TBR pile grew while you were gone.',D.R[D.me].name+', reading with '+(other?other.name:'nobody')+'. Judging each other since 2026.','Oh look, '+D.R[D.me].name+' is avoiding real life again.','Hi '+D.R[D.me].name+'. One more chapter, right? 🙃']);
+  $('#hello').textContent=pickL(['Hi '+D.R[D.me].name+'. Touch grass? Never heard of her.','Welcome back, '+D.R[D.me].name+'. The TBR pile grew while you were gone.',D.R[D.me].name+', reading with '+nameList(others().map(r=>r.name))+'. Judging each other since 2026.','Oh look, '+D.R[D.me].name+' is avoiding real life again.','Hi '+D.R[D.me].name+'. One more chapter, right? 🙃']);
   renderHours();
   welcome();
   render();renderBell();
   if(openId&&$('#scrim').classList.contains('open')&&$('#modal').dataset.kind==='book')openBook(openId);
 }
-const other=()=>D.readers.find(r=>r.key!==D.me)||{key:'',name:'them'};
+let pal=null;
+const others=()=>D.readers.filter(r=>r.key!==D.me);
+function pickPal(){const os=others();if(!os.length)return;let p=pal;if(!p){try{p=localStorage.getItem('bc_pal_'+D.me)}catch(e){}}
+  if(!os.some(r=>r.key===p))p=(os.find(r=>r.key==='hanna')||os[0]).key;pal=p}
+const other=()=>D.R[pal]||D.readers.find(r=>r.key!==D.me)||{key:'',name:'them'};
+function palBar(){const os=others();if(os.length<2)return '';return `<div class="bar"><span class="small" style="font-weight:700">Comparing you with</span><div class="seg">${os.map(r=>`<button data-pal="${esc(r.key)}" class="${r.key===pal?'on':''}">${esc(r.name)}</button>`).join('')}</div></div>`}
+const SITE='https://hanna809.github.io/unhinged-book-club/';
+const nameList=a=>a.length<2?(a[0]||'nobody'):a.slice(0,-1).join(', ')+' & '+a[a.length-1];
 const col=k=>(D.R[k]||{}).colour||'#888';
 const ini=k=>((D.R[k]||{}).name||'?')[0];
 function starsTxt(r){r=Number(r)||0;if(!r)return '';let s='★'.repeat(Math.floor(r));if(r%1)s+='½';return s}
@@ -235,7 +254,7 @@ function welcome(){
   const me=D.R[D.me].name,o=other().name;
   openModal(`<div class="welcome"><div class="wbig">📚🔥</div>
    <h2>${D.me==='kate'?'KATE. Kate. Welcome.':'Welcome to the chaos, '+esc(me)+'.'}</h2>
-   <p>This is the <b>Unhinged Book Club</b>. Membership: two. Rules: zero. Spoilers: tagged, mostly.</p>
+   <p>This is the <b>Unhinged Book Club</b>. Membership: ${D.readers.length===2?'two':D.readers.length}. Rules: zero. Spoilers: tagged, mostly.</p>
    <ul>
     <li>📖 <b>Shelves:</b> what you’re reading, want to read, have read and dramatically abandoned. Tap a book to rate it, review it, or yap about it with ${esc(o)}.</li>
     <li>💞 <b>Together:</b> your taste match with ${esc(o)}, your biggest fights, and what ${esc(o)} is begging you to read.</li>
@@ -244,7 +263,7 @@ function welcome(){
     <li>🏆 <b>Year in Books:</b> your stats, goals and badges. Wrapped, but for nerds.</li>
     <li>🔔 <b>The bell:</b> tags, recs, new books from your faves, and the next book in your series.</li>
    </ul>
-   ${D.me==='kate'?`<p>Hanna has already logged ${Object.values(D.shelf).filter(s=>s.hanna).length} books, which frankly is a cry for help. Your move. Hit <b>+ Add a book</b>, or bring your Goodreads library in from the Fave authors tab.</p>`:'<p>This is what Kate sees on her first visit. Go on, send her the link.</p>'}
+   ${D.me!=='hanna'?`<p>Hanna has already logged ${Object.values(D.shelf).filter(s=>s.hanna).length} books, which frankly is a cry for help. Your move. Hit <b>+ Add a book</b>, or bring your Goodreads library in from the Fave authors tab.</p>`:'<p>This is what your friends see on their first visit. Go on, send them the link.</p>'}
    <div class="row" style="max-width:360px"><button class="btn pink" data-close>Let’s get feral</button></div></div>`,'welcome');
 }
 /* ---------- audiobook hours countdown ---------- */
@@ -318,7 +337,7 @@ const LIBDIR=[
  {key:'portphillip',name:'Port Phillip',join:'https://library.portphillip.vic.gov.au/about-our-libraries/library-faq',note:'All Victorians, but you finish joining at a branch'}];
 const libJoin=k=>LIBDIR.find(l=>l.key===k);
 function libsFor(){const mine=(D.R[D.me]||{}).libraries||[];if(mine.length)return {libs:mine,borrowed:null};
-  const o=D.readers.find(r=>r.key!==D.me&&(r.libraries||[]).length);return o?{libs:o.libraries.filter(l=>l.key!=='mslsau'),borrowed:o}:{libs:[],borrowed:null}}
+  const o=D.readers.find(r=>r.key==='hanna'&&r.key!==D.me&&(r.libraries||[]).length)||D.readers.find(r=>r.key!==D.me&&(r.libraries||[]).length);return o?{libs:o.libraries.filter(l=>l.key!=='mslsau'),borrowed:o}:{libs:[],borrowed:null}}
 async function checkLibby(id){
   const b=D.books[id],{libs,borrowed}=libsFor(),box=$('#libRes');if(!b||!libs.length||!box)return;
   if(LIBC[id]){box.innerHTML=LIBC[id];return}
@@ -343,16 +362,22 @@ async function checkLibby(id){
 
 /* ---------- star predictions ---------- */
 function guessHtml(b){
-  const o=other(),s=D.shelf[b.id]||{},th=s[o.key],me=s[D.me];
+  const s=D.shelf[b.id]||{},me=s[D.me],os=others();
   const notes=(D.notes[b.id]||[]).filter(n=>n.type==='guess');
-  const mine=notes.find(n=>n.from===D.me&&n.to===o.key),theirs=notes.find(n=>n.from===o.key&&n.to===D.me);
-  let h='';
-  if(th&&Number(th.rating)>0){if(mine)h+=`<div>🔮 You guessed ${o.name} would give it ${starsTxt(mine.text)} (${mine.text}). ${esc(o.name)} gave ${starsTxt(th.rating)} (${th.rating}).${Number(mine.text)==Number(th.rating)?' Spot on. Start a psychic hotline 🎯':Math.abs(mine.text-th.rating)>=2?' Do you even know them? 💀':''}</div>`}
-  else if(th&&th.status!=='Did not finish'){h+=`<div><b>🔮 Predict ${esc(o.name)}’s stars</b> <span class="small">Top secret. ${esc(o.name)} only sees it after rating it. Then you get bragging rights.</span></div>
+  let h='',asked=false;
+  // Results and secret guesses about each other reader
+  os.forEach(o=>{const th=s[o.key],mine=notes.find(n=>n.from===D.me&&n.to===o.key);
+    if(th&&Number(th.rating)>0&&mine)h+=`<div>🔮 You guessed ${esc(o.name)} would give it ${starsTxt(mine.text)} (${mine.text}). ${esc(o.name)} gave ${starsTxt(th.rating)} (${th.rating}).${Number(mine.text)==Number(th.rating)?' Spot on. Start a psychic hotline 🎯':Math.abs(mine.text-th.rating)>=2?' Do you even know them? 💀':''}</div>`});
+  // One live prediction at a time: the person you're comparing with first, then anyone else reading it
+  const cand=[other()].concat(os.filter(r=>r.key!==other().key)).find(o=>{const th=s[o.key];return th&&!(Number(th.rating)>0)&&th.status!=='Did not finish'});
+  if(cand){const o=cand,mine=notes.find(n=>n.from===D.me&&n.to===o.key);asked=true;
+    h+=`<div data-gto="${esc(o.key)}"><b>🔮 Predict ${esc(o.name)}’s stars</b> <span class="small">Top secret. ${esc(o.name)} only sees it after rating it. Then you get bragging rights.</span></div>
      <div class="rate grate">${[1,2,3,4,5].map(i=>{const v=Number(mine&&mine.text)||0,f=v>=i?100:v>=i-.5?50:0;return `<button type="button" data-grate="${i}" aria-label="${i} stars">★<span style="width:${f}%">★</span></button>`}).join('')}</div>
-     <button class="btn alt sm" id="gSave">${mine?'Change my guess (flip-flopper)':'Lock in my guess'}</button>`}
-  if(theirs){if(me&&Number(me.rating)>0)h+=`<div>🔮 ${esc(o.name)} guessed you’d give it ${starsTxt(theirs.text)} (${theirs.text}).${Number(theirs.text)==Number(me.rating)?' Nailed it. Creepy 🎯':' Wrong! Ha.'}</div>`;
-    else h+=`<div>🔮 ${esc(o.name)} has secretly predicted your stars. Finish it and prove them wrong.</div>`}
+     <button class="btn alt sm" id="gSave" data-gto="${esc(o.key)}">${mine?'Change my guess (flip-flopper)':'Lock in my guess'}</button>`}
+  // What others predicted for you
+  os.forEach(o=>{const theirs=notes.find(n=>n.from===o.key&&n.to===D.me);if(!theirs)return;
+    if(me&&Number(me.rating)>0)h+=`<div>🔮 ${esc(o.name)} guessed you’d give it ${starsTxt(theirs.text)} (${theirs.text}).${Number(theirs.text)==Number(me.rating)?' Nailed it. Creepy 🎯':' Wrong! Ha.'}</div>`;
+    else h+=`<div>🔮 ${esc(o.name)} has secretly predicted your stars. Finish it and prove them wrong.</div>`});
   return h?`<div class="card guess" style="margin-top:12px">${h}</div>`:'';
 }
 function guessScores(){
@@ -406,7 +431,7 @@ function vPick(){
 function tasteHtml(){
   const o=other(),me=D.me,pairs=[];
   Object.values(D.books).forEach(b=>{const s=D.shelf[b.id]||{};const a=Number((s[me]||{}).rating),c=Number((s[o.key]||{}).rating);if(a>0&&c>0)pairs.push({b,a,c,d:Math.abs(a-c)})});
-  if(pairs.length<3)return `<div class="card match"><h3>💞 Taste match</h3><p class="small">Rate at least 3 of the same books and I’ll tell you how compatible you are. So far: ${pairs.length}. Get reading, ladies.</p></div>`;
+  if(pairs.length<3)return `<div class="card match"><h3>💞 Taste match</h3><p class="small">Rate at least 3 of the same books and I’ll tell you how compatible you are. So far: ${pairs.length}. Get reading.</p></div>`;
   const pct=Math.round(100-avg(pairs.map(p=>p.d))/4*100),fights=pairs.filter(p=>p.d>=1.5).sort((x,y)=>y.d-x.d).slice(0,6),twins=pairs.filter(p=>p.d===0).length;
   const sc=guessScores();
   return `<div class="card match"><div class="big">${pct}%</div><h3>💞 Taste match with ${esc(o.name)}</h3><p>${pct>=85?'Basically the same person. Concerning.':pct>=70?'Soulmates, with the occasional hair-pull.':pct>=50?'Frenemies. Healthy debate. Mostly.':'How are you even friends? 💀'}</p>
@@ -524,7 +549,23 @@ function vShelves(){
   ${list.length?`<div class="grid">${grid}</div>`:`<div class="empty">${pickL(['Nothing here. Tumbleweeds. 🌵','Empty. Like my will to do chores.','Crickets. 🦗'])}${who===D.me?' Tap “+ Add a book” to fix that.':''}</div>`}`;
   $('#sort').value=sortBy;
 }
+function clubHtml(){
+  const link=k=>D.links.find(l=>l.key===k);
+  const row=m=>{const both=m.iShare&&m.theyShare,L=link(m.key);
+    const st=both?'✅ Sharing books with you':m.theyShare?'👀 Wants to share with you':m.iShare?'⏳ Waiting for them to say yes':'🔒 Not sharing';
+    const btn=both?`<button class="btn alt sm" data-share="${esc(m.key)}" data-on="0">Stop sharing</button>`
+      :m.theyShare?`<button class="btn pink sm" data-share="${esc(m.key)}" data-on="1">Share back</button>`
+      :m.iShare?`<button class="btn alt sm" data-share="${esc(m.key)}" data-on="0">Cancel</button>`
+      :`<button class="btn sm" data-share="${esc(m.key)}" data-on="1">Share my books</button>`;
+    return `<div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="dot" style="position:static;background:${esc(m.colour||'#888')}">${esc((m.name||'?')[0])}</span><div style="flex:1;min-width:140px"><b>${esc(m.name)}</b><div class="small">${st}</div></div>${btn}${L?`<button class="btn alt sm" data-copylink="${esc(L.token)}" data-cname="${esc(m.name)}">Copy their link</button>`:''}</div>`};
+  return `<h2 class="sec" id="clubSec">👯 Your book people</h2>
+  <p class="sub">Invite a friend and you two share shelves straight away. Everyone else in the club gets asked, and nobody sees anybody’s books until you’ve both said yes. Change your mind any time.</p>
+  <div class="bar"><input type="text" class="grow" id="mName" placeholder="Friend’s name, e.g. Sarah" maxlength="30"><button class="btn pink" id="mAdd">＋ Invite a friend</button></div>
+  <div id="mNew"></div>
+  <div class="cards">${D.club.map(row).join('')||'<div class="empty">It’s just you. Invite someone, it’s more fun to judge in pairs.</div>'}</div>`;
+}
 function vTogether(){
+  if(!others().length){$('#main').innerHTML=clubHtml();return}
   const o=other(),me=D.me;
   const both=[],recs=[],loved=[],wantBoth=[];
   Object.values(D.books).forEach(b=>{const s=D.shelf[b.id]||{};
@@ -532,13 +573,13 @@ function vTogether(){
     if(s[me]&&s[o.key]&&s[me].status==='Want to read'&&s[o.key].status==='Want to read')wantBoth.push(b);
     if(s[o.key]&&s[o.key].status==='Read'&&Number(s[o.key].rating)>=4&&!s[me])loved.push(b);
   });
-  Object.values(D.notes).flat().filter(n=>n.type==='rec'&&n.to===me).forEach(n=>{const b=Object.values(D.books).find(x=>(D.notes[x.id]||[]).includes(n));if(b&&!recs.includes(b))recs.push(b)});
+  Object.values(D.notes).flat().filter(n=>n.type==='rec'&&n.to===me&&n.from===o.key).forEach(n=>{const b=Object.values(D.books).find(x=>(D.notes[x.id]||[]).includes(n));if(b&&!recs.includes(b))recs.push(b)});
   loved.sort((a,b)=>D.shelf[b.id][o.key].rating-D.shelf[a.id][o.key].rating);
   const sec=(t,s,arr,k)=>`<h2 class="sec">${t}</h2><p class="sub">${s}</p>${arr.length?`<div class="grid">${arr.slice(0,60).map(b=>tile(b,k)).join('')}</div>`:'<div class="empty">'+pickL(['Nothing yet. Tragic.','Empty. For now.','Zip. Nada. Get on it.'])+'</div>'}`;
-  $('#main').innerHTML=tasteHtml()+sec(esc(o.name)+' is begging you to read','Homework from '+esc(o.name)+'. Due yesterday.',recs,o.key)
+  $('#main').innerHTML=palBar()+tasteHtml()+sec(esc(o.name)+' is begging you to read','Homework from '+esc(o.name)+'. Due yesterday.',recs,o.key)
     +sec('You’ve both read','Open one to compare stars and start a fight.',both,me)
     +sec('On both your want-to-read lists','Same TBR, zero follow-through.',wantBoth,me)
-    +sec(esc(o.name)+' loved these and you’re ignoring them','Rated 4★ or more by '+esc(o.name)+'. Just saying.',loved,o.key);
+    +sec(esc(o.name)+' loved these and you’re ignoring them','Rated 4★ or more by '+esc(o.name)+'. Just saying.',loved,o.key)+clubHtml();
 }
 function seriesFor(k){
   const titles={};Object.values(D.books).forEach(b=>{const s=(D.shelf[b.id]||{})[k];if(s)titles[norm(b.title)]={st:s.status,b}});
@@ -619,7 +660,7 @@ function openBook(id){
   const notes=(D.notes[id]||[]).filter(n=>n.type!=='guess').sort((a,c)=>a.at.localeCompare(c.at));
   openModal(`<div class="bhead">${coverHtml(b)}<div style="flex:1"><h2>${esc(b.title)}</h2><div>${esc(b.author)}${b.year?' · '+esc(b.year):''}</div>
     ${b.series?`<div class="small">${esc(b.series)}${b.no?' #'+esc(b.no):''}</div>`:''}
-    <div class="row" style="max-width:420px"><button class="btn pink" id="recBtn">Make ${esc(o.name)} read it</button><button class="btn alt" id="editBtn">Edit book</button></div></div></div>
+    <div class="row" style="max-width:420px"><button class="btn pink" id="recBtn">Make ${others().length>1?'someone':esc(o.name)} read it</button><button class="btn alt" id="editBtn">Edit book</button></div></div></div>
     <div id="gWrap">${b.genres.map(g=>`<span class="gchip">${esc(g)}</span>`).join('')}</div>
     <div class="about" id="about"><span class="small">Finding out what this one’s about…</span></div>
     <div class="about unh" id="unh" hidden></div>
@@ -655,9 +696,10 @@ async function saveMine(){
   await run('setShelf',id,p);toast(saveSass(st,p.Rating));await load();
 }
 function openRec(){
-  const b=D.books[openId],o=other();
-  openModal(`<h2>Make ${esc(o.name)} read ${esc(b.title)}</h2><p class="small">${esc(o.name)} gets a 🔔 and no choice in the matter.</p>
-    <textarea id="rTx" rows="4" placeholder="Plead your case. Caps lock encouraged."></textarea><div class="row"><button class="btn pink" id="rSend">Send it to ${esc(o.name)}</button><button class="btn alt" data-open="${esc(openId)}">Back</button></div>`,'rec');
+  const b=D.books[openId],o=other(),os=others();
+  openModal(`<h2>Make ${os.length>1?'someone':esc(o.name)} read ${esc(b.title)}</h2><p class="small">${os.length>1?'They get':esc(o.name)+' gets'} a 🔔 and no choice in the matter.</p>
+    ${os.length>1?`<div class="row"><label class="small">Who’s getting homework?<select id="rTo">${os.map(r=>`<option value="${esc(r.key)}" ${r.key===o.key?'selected':''}>${esc(r.name)}</option>`).join('')}</select></label></div>`:''}
+    <textarea id="rTx" rows="4" placeholder="Plead your case. Caps lock encouraged."></textarea><div class="row"><button class="btn pink" id="rSend">Send it${os.length>1?'':' to '+esc(o.name)}</button><button class="btn alt" data-open="${esc(openId)}">Back</button></div>`,'rec');
 }
 function openEdit(){
   const b=D.books[openId];
@@ -710,12 +752,13 @@ function openPick(r){
 function renderBell(){
   const n=D.bell.filter(b=>!b.read).length;const c=$('#bellCount');c.hidden=!n;c.textContent=n>99?'99+':n;
 }
-const ICON={rec:'💌',tag:'🏷️',comment:'💬',finish:'✅',author:'✍️',series:'📚'};
+const ICON={idea:'💡',join:'👋',shareask:'🤝',shareok:'🎉',rec:'💌',tag:'🏷️',comment:'💬',finish:'✅',author:'✍️',series:'📚'};
 function openBell(){
   openModal(`<h2>The goss 🔔</h2><div class="row" style="justify-content:flex-end;max-width:none"><button class="btn alt" id="readAll" style="flex:none">Mark all read (I saw, I saw)</button></div>
   ${D.bell.map(b=>{let ex={};try{ex=JSON.parse(b.extra||'{}')}catch(e){}
     return `<div class="bellitem ${b.read?'':'new'}"><span class="ic">${ICON[b.type]||'🔔'}</span><div style="flex:1"><div>${esc(b.text)}</div><div class="small">${esc(b.at)}</div>
      ${b.book&&D.books[b.book]?`<button class="link" data-bopen="${esc(b.book)}" data-bid="${esc(b.id)}">Open book</button>`:''}
+     ${(b.type==='join'||b.type==='shareask')&&b.extra?(()=>{const m=D.club.find(c=>c.key===b.extra);if(!m)return '';return m.iShare?`<span class="small">${m.theyShare?'✅ You’re sharing books':'⏳ You said yes, waiting on them'}</span>`:`<button class="link" data-share="${esc(m.key)}" data-on="1" data-bid="${esc(b.id)}">Share my books with ${esc(m.name)}</button>`})():''}
      ${ex.title?`<button class="link" data-want="${esc(ex.title+' by '+(ex.author||''))}" data-bid="${esc(b.id)}">Find it to add</button>`:''}</div></div>`}).join('')||'<div class="empty">Nothing. Nobody has tagged you. Thrilling.</div>'}`,'bell');
 }
 
@@ -745,6 +788,9 @@ document.addEventListener('click',async e=>{
   if(t.closest('#nav')&&d.v){view=d.v;render();return}
   if(d.close!==undefined){closeModal();return}
   if(d.open){openBook(d.open);return}
+  if(d.share!==undefined&&t.dataset.on!==undefined){t.disabled=true;const on=t.dataset.on==='1',nm=((D.club.find(m=>m.key===d.share))||{}).name||'them';await run('setShare',d.share,on);if(d.bid)await run('markRead',[d.bid]).catch(()=>{});toast(on?pickL(['Offer sent to '+nm+'. If they say yes, you’ll see each other’s shelves.','Shared with '+nm+'. Brave.']):pickL(['Done. '+nm+' can’t see your shelves now. Ice cold.','Unshared. We don’t talk about '+nm+'.']));await load();if($('#modal').dataset.kind==='bell')openBell();return}
+  if(d.pal){pal=d.pal;try{localStorage.setItem('bc_pal_'+D.me,pal)}catch(e){}render();return}
+  if(d.copylink){const u=SITE+'?u='+d.copylink,nm=d.cname||'';if(navigator.share&&d.nshare){try{await navigator.share({title:'The Unhinged Book Club',text:'Your private link to the Unhinged Book Club. Don’t share it, it’s basically your password.',url:u})}catch(e){}return}try{await navigator.clipboard.writeText(u);toast('Copied '+nm+'’s link. Send it to them and nobody else.')}catch(e){prompt('Copy this link',u)}return}
   if(d.who){who=d.who;render();return}
   if(d.swho){serWho=d.swho;render();return}
   if(d.st){stF=d.st;q='';render();return}
@@ -780,7 +826,7 @@ document.addEventListener('click',async e=>{
     case 'hrSave':{const v=Number($('#hrIn').value)||0;if(v<0||v>31)return toast('A day of the month, babe. 1 to 31.');t.disabled=true;await run('setResetDay',v);toast(v?'Countdown set. The clock is ticking ⏳':'Countdown removed');closeModal();return load()}
     case 'pickBtn':pickTried=true;doPick();return render();
     case 'libBtn':delete LIBC[openId];return checkLibby(openId);
-    case 'gSave':{const v=Number($('#modal').dataset.guess||0);if(!v)return toast('Tap some stars first, psychic.');t.disabled=true;await run('guess',openId,other().key,v);toast('Locked in 🔮 No peeking.');await load();return openBook(openId)}
+    case 'gSave':{const v=Number($('#modal').dataset.guess||0);if(!v)return toast('Tap some stars first, psychic.');t.disabled=true;await run('guess',openId,t.dataset.gto||other().key,v);toast('Locked in 🔮 No peeking.');await load();return openBook(openId)}
     case 'goalBtn':{const v=Number($('#goalIn').value)||0;t.disabled=true;await run('setGoal',String(yYear),v);toast(v?'Goal saved':'Goal cleared');return load()}
     case 'bellBtn':return openBell();
     case 'readAll':await run('markRead','all');D.bell.forEach(b=>b.read='yes');renderBell();return openBell();
@@ -791,13 +837,20 @@ document.addEventListener('click',async e=>{
       toast(pickL(['Added. The pile grows.','On the shelf. Your bank account thanks Libby.','Added! Now actually read it.']));await load();return openBook(id)}
     case 'mSave':return saveMine();
     case 'recBtn':return openRec();
-    case 'rSend':{const tx=$('#rTx').value.trim()||'READ THIS. That’s it. That’s the message.';t.disabled=true;await run('addNote',openId,tx,other().key,'rec');toast(pickL(['Sent. '+other().name+' has been warned.','Delivered. No take-backs.']));await load();return openBook(openId)}
+    case 'rSend':{const tx=$('#rTx').value.trim()||'READ THIS. That’s it. That’s the message.';const to=($('#rTo')&&$('#rTo').value)||other().key;t.disabled=true;await run('addNote',openId,tx,to,'rec');toast(pickL(['Sent. '+D.R[to].name+' has been warned.','Delivered. No take-backs.']));await load();return openBook(openId)}
     case 'nSend':{const tx=$('#nTx').value.trim();if(!tx)return;t.disabled=true;await run('addNote',openId,tx,'','comment');await load();return openBook(openId)}
     case 'editBtn':return openEdit();
     case 'eSave':{t.disabled=true;await run('editBook',openId,{Title:$('#eT').value,Author:$('#eA').value,Series:$('#eS').value,No:$('#eN').value});toast('Saved');await load();return openBook(openId)}
     case 'eCover':{const b=D.books[openId];$('#covers').innerHTML='<div class="small">Looking…</div>';const r=await run('search',b.title+' by '+b.author);
       $('#covers').innerHTML='<div class="grid" style="margin-top:12px">'+r.filter(x=>x.cover).map(x=>`<button class="bk" data-cover="${esc(x.cover)}">${coverHtml({title:x.title,cover:x.cover})}<span class="a">${esc(x.year||'')}</span></button>`).join('')+'</div>';return}
     case 'sSave':{await run('editSeries',d.name,{Upcoming:$('#sU').value.trim(),UpcomingDate:$('#sD').value.trim(),Notes:$('#sN').value.trim()});toast('Saved');closeModal();return load()}
+    case 'ideaBtn':{openModal(`<h2>Can we have this awesome feature? 💡</h2><p class="small">Pitch it. Hanna gets it in her 🔔 and will either build it or laugh. Possibly both.</p>
+      <textarea id="idTx" rows="5" placeholder="Wouldn’t it be cool if…"></textarea><div class="row"><button class="btn pink" id="idSend">Send it to Hanna</button><button class="btn alt" data-close>Never mind</button></div>`,'idea');return}
+    case 'idSend':{const tx=$('#idTx').value.trim();if(!tx)return toast('Type the idea first, genius.');t.disabled=true;try{await run('suggestIdea',tx)}catch(err){t.disabled=false;return}closeModal();toast(pickL(['Sent! Hanna’s been notified. Expect a dramatic reaction.','Idea delivered. Visionary behaviour.','Off it goes. If it gets built, you get bragging rights.']));return}
+    case 'mAdd':{const n=$('#mName').value.trim();if(!n)return toast('A name, please. I’m not calling them “friend”.');t.disabled=true;
+      let r;try{r=await run('addReader',n)}catch(err){t.disabled=false;return}
+      await load();const box=$('#mNew');if(box)box.innerHTML=`<div class="card" style="margin:0 0 12px"><b>${esc(r.name)} is in 🎉</b><div class="small" style="word-break:break-all;margin:6px 0">${esc(SITE+'?u='+r.token)}</div><div class="row" style="max-width:360px"><button class="btn sm" data-copylink="${esc(r.token)}" data-cname="${esc(r.name)}">Copy their link</button>${navigator.share?`<button class="btn alt sm" data-copylink="${esc(r.token)}" data-cname="${esc(r.name)}" data-nshare="1">Share</button>`:''}</div></div>`;
+      toast(pickL([r.name+' has joined the cult.','Fresh meat! Welcome, '+r.name+'.']));return}
     case 'favAdd':{const a=$('#favIn').value.trim();if(!a)return;await run('toggleFave',a,true);toast('Added '+a);return load()}
   }
 });
