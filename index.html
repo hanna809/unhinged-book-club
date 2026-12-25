@@ -318,6 +318,93 @@ async function openAuthor(a){
       ${mine?(r.b?`<button class="btn alt sm" data-open="${esc(r.b.id)}">Open</button>`:''):`<button class="btn sm" data-tbr="${i}">＋ TBR</button>`}</div>`}).join('')||'<div class="empty">Couldn’t find their bloody books. They may be in witness protection.</div>'}</div>`;
   $('#modal').dataset.rows=JSON.stringify(rows.map(r=>({title:r.title,year:r.year,cover:r.cover})));$('#modal').dataset.author=a;
 }
+
+/* ---------- narrators (from Libby's catalogue: creators with role "Narrator", matched by Libby's own person id) ---------- */
+const NARR_TTL=7*864e5;
+function narrCache(){try{return JSON.parse(localStorage.getItem('bc_narr')||'{}')}catch(e){return {}}}
+function narrSave(c){try{localStorage.setItem('bc_narr',JSON.stringify(c))}catch(e){}}
+const myNarr=()=>(D.R[D.me]||{}).narrators||[];
+const isFaveN=id=>myNarr().some(n=>String(n.id)===String(id));
+const isEnglish=i=>!(i.languages||[]).length||(i.languages||[]).some(l=>l.id==='en');
+async function thunder(lib,qs){const r=await fetch('https://thunder.api.overdrive.com/v2/libraries/'+encodeURIComponent(lib)+'/media?'+qs);if(!r.ok)throw new Error('libby '+r.status);return r.json()}
+// Narrators of one book: look the audiobook up in the viewer's libraries (first match wins), cached for a week
+async function narrOf(b){
+  const c=narrCache(),k=b.id;if(c[k]&&Date.now()-c[k].at<NARR_TTL)return c[k].n;
+  const {libs}=libsFor();if(!libs.length)return null;
+  const t=cleanTitle(b.title).split(':')[0],sur=surname(b.author);let n=null;
+  for(const l of libs){try{const j=await thunder(l.key,'perPage=12&query='+encodeURIComponent(t+' '+firstAuthor(b.author)));
+      const hit=(j.items||[]).find(i=>i.type&&i.type.id==='audiobook'&&norm(i.title)===norm(t)&&(!sur||surname(i.firstCreatorName||'')===sur)&&isEnglish(i));
+      if(hit){n=(hit.creators||[]).filter(x=>x.role==='Narrator').map(x=>({id:String(x.id),name:x.name}));break}
+      if(j.items)n=n||[]}catch(e){}}
+  if(n){const c2=narrCache();c2[k]={n,at:Date.now()};narrSave(c2)}
+  return n;
+}
+async function fillNarr(id){
+  const box=$('#narr'),b=D.books[id];if(!box||!b||!libsFor().libs.length)return;
+  const n=await narrOf(b);if(openId!==id||!$('#narr'))return;
+  if(!n||!n.length){box.innerHTML='';return}
+  box.innerHTML='🎙️ Narrated by '+n.map(x=>`<button class="link" data-narr="${esc(x.id)}" data-nname="${esc(x.name)}"><b>${esc(x.name)}</b></button>${isFaveN(x.id)?' 💜':` <button class="link small" data-addnarr="${esc(x.id)}" data-nname="${esc(x.name)}">＋ fave</button>`}`).join(', ');
+}
+async function saveNarr(list){await run('setNarrators',list);D.R[D.me].narrators=list}
+// Everything one narrator has narrated, across the viewer's libraries
+async function openNarrator(id,name){
+  openModal(`<h2>🎙️ ${esc(name)}</h2><p class="small">${pickL(['Rounding up every book this voice has been in. Stalker behaviour, again.','Raiding the library catalogues. Hold your damn horses.','Listening for that voice everywhere…'])}</p>`,'narr');
+  const {libs,borrowed}=libsFor();const all={};
+  await Promise.all(libs.map(async l=>{for(let p=1;p<=3;p++){try{const j=await thunder(l.key,'perPage=100&page='+p+'&creatorId='+encodeURIComponent(id));
+      (j.items||[]).forEach(i=>{if(!(i.type&&i.type.id==='audiobook')||!isEnglish(i))return;if(!(i.creators||[]).some(c=>String(c.id)===String(id)&&c.role==='Narrator'))return;
+        const key=norm(i.title)+'|'+surname(i.firstCreatorName||'');const cur=all[key];
+        const av={l,isA:!!i.isAvailable,w:i.estimatedWaitDays||0};
+        if(!cur)all[key]={title:i.title,author:i.firstCreatorName||'',cover:(i.covers&&(i.covers.cover150Wide||i.covers.cover300Wide||{}).href)||'',year:(i.publishDate||'').slice(0,4),avs:[av]};
+        else cur.avs.push(av)});
+      if(!j.items||j.items.length<100)break}catch(e){break}}}));
+  if($('#modal').dataset.kind!=='narr')return;
+  const rows=Object.values(all).map(r=>{const best=r.avs.sort((a,c)=>(c.isA-a.isA)||((a.w||999)-(c.w||999)))[0];
+    const b=Object.values(D.books).find(x=>norm(x.title)===norm(r.title)&&surname(firstAuthor(x.author))===surname(r.author));
+    return {...r,best,b,rank:best.isA?0:1}});
+  rows.sort((x,y)=>(x.rank-y.rank)||((Number(y.year)||0)-(Number(x.year)||0)));
+  const o=other();
+  const chip=(r,k)=>{const s=r.b&&(D.shelf[r.b.id]||{})[k];const nm=k===D.me?'You':D.R[k].name;
+    if(!s)return `<span class="st no">${esc(nm)}: nope</span>`;
+    const m={'Read':'✅ read','Reading':'📖 reading','Want to read':'👀 TBR','Did not finish':'🗑️ DNF’d'}[s.status]||s.status;
+    return `<span class="st" style="--c:${esc(col(k))}">${esc(nm)}: ${m}${s.rating?' '+starsTxt(s.rating):''}</span>`};
+  const wait=a=>a.isA?'<b style="color:#1d6b42">free now</b>':(a.w?'about '+(a.w>13?Math.round(a.w/7)+' weeks':a.w+' days')+' wait':'holds open');
+  const readN=rows.filter(r=>r.b&&((D.shelf[r.b.id]||{})[D.me]||{}).status==='Read').length;
+  const fav=isFaveN(id);
+  $('#modal').innerHTML=`<button class="x" data-close aria-label="Close">×</button><h2>🎙️ ${esc(name)}</h2>
+   <p class="small">${rows.length} audiobooks in ${borrowed?esc(borrowed.name)+'’s':'your'} libraries. You’ve heard ${readN}. ${fav?'💜 A fave narrator.':`<button class="link" data-addnarr="${esc(id)}" data-nname="${esc(name)}">＋ Add to fave narrators</button>`}</p>
+   <p class="small">Only shows what your Libby libraries carry, so a few might be missing. Free-right-now ones are on top.</p>
+   <div class="alist">${rows.map((r,i)=>{const mine=r.b&&(D.shelf[r.b.id]||{})[D.me];
+     return `<div class="arow">${coverHtml({title:r.title,cover:(r.b&&r.b.cover)||r.cover})}<div style="flex:1;min-width:0"><b>${esc(r.title)}</b>
+      <div class="small">${esc(r.author)}${r.year?' · '+esc(r.year):''}</div>
+      <div class="small">🎧 <a target="_blank" rel="noopener" href="https://libbyapp.com/search/${encodeURIComponent(r.best.l.key)}/search/query-${encodeURIComponent(r.title)}/page-1">${esc(r.best.l.name)}</a>: ${wait(r.best)}</div>
+      <div>${chip(r,D.me)} ${o.key?chip(r,o.key):''}</div></div>
+      ${mine?`<button class="btn alt sm" data-open="${esc(r.b.id)}">Open</button>`:`<button class="btn sm" data-ntbr="${i}">＋ TBR</button>`}</div>`}).join('')||'<div class="empty">Nothing in your libraries with this voice. Rude.</div>'}</div>`;
+  $('#modal').dataset.rows=JSON.stringify(rows.map(r=>({title:r.title,author:r.author,cover:r.cover,year:r.year})));$('#modal').dataset.nid=id;$('#modal').dataset.nname=name;
+}
+// Narrator id from a typed name: search the catalogue and keep only people credited as Narrator with exactly that name
+async function findNarrator(name){
+  const {libs}=libsFor();const want=norm(name),ids={};
+  for(const l of libs.slice(0,3)){try{const j=await thunder(l.key,'perPage=50&query='+encodeURIComponent(name));
+    (j.items||[]).forEach(i=>(i.creators||[]).forEach(c=>{if(c.role==='Narrator'&&norm(c.name)===want)ids[c.id]=(ids[c.id]||{id:String(c.id),name:c.name,n:0}),ids[c.id].n++}))}catch(e){}}
+  return Object.values(ids).sort((a,b)=>b.n-a.n)[0]||null;
+}
+// Suggestions: narrators of the viewer's 4★+ audiobooks who turn up at least twice
+async function suggestNarr(){
+  const mine=Object.values(D.books).map(b=>({b,s:(D.shelf[b.id]||{})[D.me]})).filter(x=>x.s&&x.s.status==='Read'&&(x.s.format||'')==='Audiobook'&&Number(x.s.rating)>=4)
+    .sort((a,c)=>pd(c.s.finished)-pd(a.s.finished)).slice(0,150);
+  openModal(`<h2>🎙️ Narrators you keep loving</h2><p class="small" id="sgP">Checking the narrators of your 4★+ audiobooks… 0 of ${mine.length}</p><div id="sgL"></div>`,'nsug');
+  const tally={};let done=0;
+  for(let i=0;i<mine.length;i+=3){if($('#modal').dataset.kind!=='nsug')return;
+    await Promise.all(mine.slice(i,i+3).map(async x=>{const n=await narrOf(x.b);(n||[]).forEach(p=>{const t=tally[p.id]=tally[p.id]||{id:p.id,name:p.name,books:[],r:[]};t.books.push(x.b.title);t.r.push(Number(x.s.rating))});done++}));
+    const p=$('#sgP');if(p)p.textContent=`Checking the narrators of your 4★+ audiobooks… ${done} of ${mine.length}`}
+  const list=Object.values(tally).filter(t=>t.books.length>=2&&!isFaveN(t.id)).sort((a,b)=>b.books.length-a.books.length||avg(b.r)-avg(a.r)).slice(0,25);
+  if(!$('#sgL'))return;
+  $('#sgP').textContent=list.length?`These voices turn up in at least 2 of your 4★+ audiobooks. Add the ones you actually rate. Nothing gets added unless you tap.`:'No repeat offenders yet. Rate more audiobooks, you slacker.';
+  $('#sgL').innerHTML=list.map(t=>`<div class="arow"><div style="flex:1;min-width:0"><button class="link" data-narr="${esc(t.id)}" data-nname="${esc(t.name)}"><b>${esc(t.name)}</b></button>
+    <div class="small">${t.books.length} of your 4★+ listens, avg ${starsTxt(Math.round(avg(t.r)*2)/2)}: ${esc(t.books.slice(0,3).join(', '))}${t.books.length>3?'…':''}</div></div>
+    <button class="btn sm" data-addnarr="${esc(t.id)}" data-nname="${esc(t.name)}">＋ Add</button></div>`).join('');
+}
+
 /* ---------- dates (own parser so Safari on Kate's phone agrees with Chrome) ---------- */
 const MONS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
 function pd(s){s=String(s||'').trim();if(!s)return 0;let m=s.match(/^(\d{4})-(\d\d)-(\d\d)/);if(m)return new Date(+m[1],+m[2]-1,+m[3]).getTime();
@@ -339,7 +426,7 @@ const cleanTitle=t=>String(t||'').replace(/\s*\(.*?\)\s*/g,' ').trim();
 function availHtml(b){
   const qy=encodeURIComponent(cleanTitle(b.title)+' '+firstAuthor(b.author));
   const {libs,borrowed}=libsFor();
-  return `<div class="avail"><div class="row" style="flex-wrap:wrap;gap:8px;margin:12px 0 0">
+  return `<div class="avail"><div id="narr" class="small" style="margin-top:10px"></div><div class="row" style="flex-wrap:wrap;gap:8px;margin:12px 0 0">
     ${libs.length?`<button class="btn alt sm" id="libBtn">🎧 ${borrowed?'Check '+esc(borrowed.name)+'’s Libby':'Check Libby'}</button>`:''}
     <a class="btn alt sm" target="_blank" rel="noopener" href="https://www.amazon.com.au/s?k=${qy}&i=digital-text">📖 Find it on Kindle</a>
     <a class="btn alt sm" target="_blank" rel="noopener" href="https://open.spotify.com/search/${qy}/audiobooks">🎧 Find it on Spotify</a></div>
@@ -698,6 +785,10 @@ function vFaves(){
   <p class="sub">Tap an author to see every book they’ve written, who’s read what, and add the rest to your TBR. The 🔔 yells when one of these has a new book out. Anyone you rate 4★+ across 2 or more books gets added automatically. Add or cancel anyone you like.</p>
   <div class="bar"><input type="text" class="grow" id="favIn" placeholder="Add an author, e.g. Freida McFadden"><button class="btn" id="favAdd">Add</button></div>
   <div class="cards">${f.list.map(a=>`<div class="card" style="display:flex;align-items:center;gap:10px"><button class="link authb" style="flex:1;text-align:left" data-author="${esc(a)}"><b>${esc(a)}</b><div class="small">${f.auto.includes(a)?'From your ratings':'Added by you'} · tap for every book</div></button><button class="btn alt" data-unfave="${esc(a)}">Remove</button></div>`).join('')||'<div class="empty">No faves yet. Picky bitch. Respect.</div>'}</div>
+  <h2 class="sec">🎙️ Your fave narrators (the voices in your head)</h2>
+  <p class="sub">Tap a narrator to see every audiobook they’ve read in your libraries, who’s heard what, and what’s free right now. Add one from any audiobook (look for “Narrated by”), type a name here, or let me sniff out the voices you keep rating 4★+.</p>
+  <div class="bar"><input type="text" class="grow" id="narrIn" placeholder="Add a narrator, e.g. Julia Whelan"><button class="btn" id="narrAdd">Add</button><button class="btn alt" id="narrSug">🔍 Suggest some</button></div>
+  <div class="cards">${myNarr().map(n=>`<div class="card" style="display:flex;align-items:center;gap:10px"><button class="link" style="flex:1;text-align:left" data-narr="${esc(n.id)}" data-nname="${esc(n.name)}"><b>${esc(n.name)}</b><div class="small">Tap for every audiobook they’ve narrated</div></button><button class="btn alt" data-unnarr="${esc(n.id)}">Remove</button></div>`).join('')||'<div class="empty">No fave narrators yet. Hit 🔍 Suggest some, it’s basically cheating.</div>'}</div>
   <h2 class="sec">Your libraries (free books, baby. Stop paying for shit)</h2>
   <p class="sub">Used by the 🎧 Check Libby button on each book. To add one, open the library in Libby or at libbyapp.com, and copy the word after <b>libbyapp.com/library/</b>, for example <b>mooneevalley</b>.</p>
   <div class="bar"><input type="text" class="grow" id="libIn" placeholder="Libby code, e.g. mooneevalley"><button class="btn" id="libAdd">Add</button></div>
@@ -750,6 +841,7 @@ function openBook(id){
   $('#modal').dataset.rating=(s[D.me]||{}).rating||'';
   showInfo(id);
   const my=(s[D.me]||{}).status;if(my!=='Read'&&my!=='Did not finish')checkLibby(id);
+  fillNarr(id);
 }
 const INFO={};
 function paintInfo(id,r){
@@ -927,6 +1019,14 @@ document.addEventListener('click',async e=>{
   if(d.unfave){const a=d.unfave;
     if(t.dataset.armed!=='1'){t.dataset.armed='1';t.textContent='Sure? Tap again';t.classList.remove('alt');t.classList.add('pink');clearTimeout(t._h);t._h=setTimeout(()=>{t.dataset.armed='';t.textContent='Remove';t.classList.add('alt');t.classList.remove('pink')},4000);return}
     t.disabled=true;await run('toggleFave',a,false);await load();toastUndo('Removed '+a+'.',async()=>{await run('toggleFave',a,true);toast(a+' is back. Crisis averted.');await load()});return}
+  if(d.narr){return openNarrator(d.narr,d.nname||'')}
+  if(d.addnarr){if(isFaveN(d.addnarr))return;t.disabled=true;await saveNarr(myNarr().concat([{id:String(d.addnarr),name:d.nname||''}]));toast(pickL([d.nname+' is now a fave narrator. Their voice lives in your head rent-free.','Added '+d.nname+'. Obsessed? A little.']));t.outerHTML='💜';if(view==='faves')render();return}
+  if(d.unnarr){const n=myNarr().find(x=>String(x.id)===String(d.unnarr));
+    if(t.dataset.armed!=='1'){t.dataset.armed='1';t.textContent='Sure? Tap again';t.classList.remove('alt');t.classList.add('pink');clearTimeout(t._h);t._h=setTimeout(()=>{t.dataset.armed='';t.textContent='Remove';t.classList.add('alt');t.classList.remove('pink')},4000);return}
+    t.disabled=true;await saveNarr(myNarr().filter(x=>String(x.id)!==String(d.unnarr)));render();toastUndo('Removed '+(n?n.name:'them')+'.',async()=>{await saveNarr(myNarr().concat([n]));toast((n?n.name:'They')+' is back.');render()});return}
+  if(d.ntbr!==undefined){const r=JSON.parse($('#modal').dataset.rows)[+d.ntbr];t.disabled=true;t.textContent='Adding…';
+    await run('addBook',{title:r.title,author:r.author,cover:r.cover,year:r.year,status:'Want to read',format:'Audiobook'});
+    toast(pickL(['Added to the TBR. Another voice to fall asleep to.','TBR’d. Your ears are overbooked.']));await load();return openNarrator($('#modal').dataset.nid,$('#modal').dataset.nname)}
   if(d.reveal&&t.classList.contains('spoil')){t.classList.add('show');delete t.dataset.reveal;return}
   if(d.spnote){t.disabled=true;await run('setSpoiler',d.spnote,d.on==='1');toast(d.on==='1'?'Hidden behind a spoiler warning. Crisis averted.':'Spoiler warning removed. Living dangerously.');await load();return openBook(openId)}
   if(d.clrdate){const e=$('#'+d.clrdate);if(e){e.value='';if(e.type!=='date'){e.type='date'}}return}
@@ -970,6 +1070,10 @@ document.addEventListener('click',async e=>{
       let r;try{r=await run('addReader',n)}catch(err){t.disabled=false;return}
       await load();const box=$('#mNew');if(box)box.innerHTML=`<div class="card" style="margin:0 0 12px"><b>${esc(r.name)} is in 🎉</b><div class="small" style="word-break:break-all;margin:6px 0">${esc(SITE+'?u='+r.token)}</div><div class="row" style="max-width:360px"><button class="btn sm" data-copylink="${esc(r.token)}" data-cname="${esc(r.name)}">Copy their link</button>${navigator.share?`<button class="btn alt sm" data-copylink="${esc(r.token)}" data-cname="${esc(r.name)}" data-nshare="1">Share</button>`:''}</div></div>`;
       toast(pickL([r.name+' has joined the cult. No refunds.','Fresh meat! Welcome, '+r.name+'.']));return}
+    case 'narrSug':return suggestNarr();
+    case 'narrAdd':{const nm=$('#narrIn').value.trim();if(!nm)return;if(!libsFor().libs.length)return toast('Add a library first so I can look them up.');t.disabled=true;t.textContent='Looking…';
+      const f=await findNarrator(nm);t.disabled=false;t.textContent='Add';if(!f)return toast('Couldn’t find a narrator called “'+nm+'” in your libraries. Check the spelling, genius.');
+      if(isFaveN(f.id))return toast(f.name+' is already a fave.');await saveNarr(myNarr().concat([{id:f.id,name:f.name}]));toast('Added '+f.name+'.');return render()}
     case 'favAdd':{const a=$('#favIn').value.trim();if(!a)return;await run('toggleFave',a,true);toast('Added '+a);return load()}
   }
 });
