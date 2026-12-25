@@ -178,7 +178,7 @@ nav::-webkit-scrollbar{display:none}nav{scrollbar-width:none}
   </nav>
 </header>
 <main id="main"><div class="loading">Fetching books. Some of them are heavy. 📚💪</div></main>
-<div class="foot"><button class="link" id="ideaBtn">💡 Can we have this awesome feature?</button></div>
+<div class="foot"><button class="link" id="howBtn">🎬 How it works (2 min video)</button> · <button class="link" id="ideaBtn">💡 Can we have this awesome feature?</button></div>
 <div class="scrim" id="scrim"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>
 
@@ -266,8 +266,14 @@ function welcome(){
     <li>🔔 <b>The bell:</b> tags, recs, new books from your faves, and the next book in your series.</li>
    </ul>
    ${D.me!=='hanna'?`<p>${(()=>{const w=D.R.hanna||others()[0];if(!w)return 'Your shelves are empty, which frankly is a cry for help.';return esc(w.name)+' has already logged '+Object.values(D.shelf).filter(s=>s[w.key]).length+' books, which frankly is a cry for help.'})()} Your move. Hit <b>+ Add a book</b>, or bring your Goodreads library in from the Fave authors tab.</p>`:'<p>This is what your friends see on their first visit. Go on, send them the link.</p>'}
+   <p>🎬 <button class="link" id="howBtn2" style="padding:0">Watch the 2-minute how-to</button> (no sound, so watch it on the loo, we don’t judge).</p>
    <div class="row" style="max-width:360px"><button class="btn pink" data-close>Let’s get feral</button></div></div>`,'welcome');
 }
+const HOWTO='https://hanna809.github.io/unhinged-book-club/';
+function openHowTo(){openModal(`<h2>How it works 🎬</h2><p class="small">Two minutes, no sound, fake readers. Everything the club can do.</p>
+  <video controls playsinline preload="none" poster="${HOWTO}how-to-poster.jpg" style="width:100%;max-width:360px;display:block;margin:0 auto;border-radius:16px;background:#2e0e22;aspect-ratio:9/16">
+  <source src="${HOWTO}how-to.mp4" type="video/mp4"></video>`,'howto')}
+document.addEventListener('click',e=>{if(e.target.closest('#howBtn,#howBtn2'))openHowTo()});
 /* ---------- audiobook hours countdown ---------- */
 function nextReset(day){const n=new Date(),t=new Date(n.getFullYear(),n.getMonth(),n.getDate());
   const at=(y,m)=>new Date(y,m,Math.min(day,new Date(y,m+1,0).getDate()));
@@ -668,7 +674,7 @@ function vFaves(){
 
 /* ---------- book modal ---------- */
 function openModal(html,kind){const m=$('#modal');m.innerHTML='<button class="x" data-close aria-label="Close">×</button>'+html;m.dataset.kind=kind||'';$('#scrim').classList.add('open');document.body.style.overflow='hidden'}
-function closeModal(){$('#scrim').classList.remove('open');document.body.style.overflow='';openId=null}
+function closeModal(){const v=document.querySelector('#modal video');if(v)v.pause();$('#scrim').classList.remove('open');document.body.style.overflow='';openId=null}
 function rateHtml(k,r,edit){
   r=Number(r)||0;
   return `<div class="rate" ${edit?'':'aria-disabled="true"'}>${[1,2,3,4,5].map(i=>{const fill=r>=i?100:r>=i-.5?50:0;
