@@ -324,6 +324,13 @@ function pd(s){s=String(s||'').trim();if(!s)return 0;let m=s.match(/^(\d{4})-(\d
   m=s.match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4})/);if(m){const i=MONS.indexOf(m[2].toLowerCase());if(i>=0)return new Date(+m[3],i,+m[1]).getTime()}
   m=s.match(/^([A-Za-z]{3})[a-z]*\s+(\d{4})$/);if(m){const i=MONS.indexOf(m[1].toLowerCase());if(i>=0)return new Date(+m[2],i,1).getTime()}
   const d=Date.parse(s);return isNaN(d)?0:d}
+const toIso=v=>{const t=pd(v);if(!t)return '';const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const fromIso=v=>{const m=String(v||'').match(/^(\d{4})-(\d\d)-(\d\d)$/);if(!m)return '';const M=MONS[+m[2]-1];return (+m[3])+' '+M[0].toUpperCase()+M.slice(1)+' '+m[1]};
+function dateIn(id,label,v){v=String(v||'').trim();const iso=toIso(v);
+  // A date we can't pin to a day (like just a year) stays as text so nothing gets lost
+  const fancy=!v||(iso&&/\d{1,2}\s+[A-Za-z]{3}|^\d{4}-\d\d-\d\d/.test(v));
+  return `<label class="small" style="display:block;margin:0 0 8px">${label}<span style="display:flex;gap:10px;align-items:center">${fancy?`<input type="date" id="${id}" value="${iso}" style="flex:1">`:`<input type="text" id="${id}" value="${esc(v)}" style="flex:1">`}<button type="button" class="link small" data-clrdate="${id}" style="padding:0">✕ clear</button></span></label>`}
+function dateVal(id){const e=$('#'+id);if(!e)return '';return e.type==='date'?fromIso(e.value):e.value.trim()}
 const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
 const firstAuthor=a=>String(a||'').split(',')[0].split('&')[0].trim();
 const cleanTitle=t=>String(t||'').replace(/\s*\(.*?\)\s*/g,' ').trim();
@@ -722,7 +729,7 @@ function openBook(id){
       <div class="row"><select id="mSt"><option value="">Not on my shelf (yeet it)</option>${ST.map(t=>`<option ${y.status===t?'selected':''}>${t}</option>`).join('')}</select>
       <select id="mFm">${FMT.map(t=>`<option ${(y.format||(D.me==='hanna'?'Audiobook':'Book'))===t?'selected':''}>${t}</option>`).join('')}</select></div>
       ${rateHtml(r.key,y.rating,true)}
-      <div class="row"><label class="small">Started<input type="text" id="mS" value="${esc(y.started||'')}" placeholder="e.g. 3 Jan 2027"></label><label class="small">Finished<input type="text" id="mF" value="${esc(y.finished||'')}" placeholder="e.g. 9 Jan 2027"></label></div>
+      <div>${dateIn('mS','Started',y.started)}${dateIn('mF','Finished',y.finished)}</div>
       <textarea id="mRv" rows="4" placeholder="Your review. Be honest. Be dramatic.">${esc(y.review||'')}</textarea>
       <div class="row"><button class="btn" id="mSave">Save</button></div></div>`};
   const notes=(D.notes[id]||[]).filter(n=>n.type!=='guess').sort((a,c)=>a.at.localeCompare(c.at));
@@ -759,7 +766,7 @@ function showInfo(id){
 }
 async function saveMine(){
   const id=openId,st=$('#mSt').value;
-  const p={Status:st,Format:$('#mFm').value,Rating:$('#modal').dataset.rating||'',Review:$('#mRv').value,Started:$('#mS').value.trim(),Finished:$('#mF').value.trim()};
+  const p={Status:st,Format:$('#mFm').value,Rating:$('#modal').dataset.rating||'',Review:$('#mRv').value,Started:dateVal('mS'),Finished:dateVal('mF')};
   if(!st){if(D.shelf[id]&&D.shelf[id][D.me]){await run('setShelf',id,{remove:true});toast(pickL(['Yeeted off your shelf.','Gone. We never speak of that shit again.']))}closeModal();return load()}
   $('#mSave').disabled=true;$('#mSave').textContent='Saving…';
   await run('setShelf',id,p);toast(saveSass(st,p.Rating));await load();
@@ -922,6 +929,7 @@ document.addEventListener('click',async e=>{
     t.disabled=true;await run('toggleFave',a,false);await load();toastUndo('Removed '+a+'.',async()=>{await run('toggleFave',a,true);toast(a+' is back. Crisis averted.');await load()});return}
   if(d.reveal&&t.classList.contains('spoil')){t.classList.add('show');delete t.dataset.reveal;return}
   if(d.spnote){t.disabled=true;await run('setSpoiler',d.spnote,d.on==='1');toast(d.on==='1'?'Hidden behind a spoiler warning. Crisis averted.':'Spoiler warning removed. Living dangerously.');await load();return openBook(openId)}
+  if(d.clrdate){const e=$('#'+d.clrdate);if(e){e.value='';if(e.type!=='date'){e.type='date'}}return}
   if(d.delnote){await run('deleteNote',d.delnote);return load()}
   if(d.bopen){run('markRead',[d.bid]);openBook(d.bopen);return}
   if(d.want){run('markRead',[d.bid]);openAdd(d.want);return}
