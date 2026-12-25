@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Book Club">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));</script>
+<script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').then(r=>r.update()).catch(()=>{}));</script>
 <script>
 /* Talks to the book club's Google Apps Script over fetch, so Google's multi-account bug can't break the link */
 (function(){const EXEC='https://script.google.com/macros/s/AKfycbxB6QLVm6P1Uo1j4dKIAA9v3HUlLAjQdRqBvOxv6VQUWKkfbRmSi7AUuV8CxYuWkLw/exec';
