@@ -16,8 +16,8 @@
 <script>
 /* Talks to the book club's Google Apps Script over fetch, so Google's multi-account bug can't break the link */
 (function(){const EXEC='https://script.google.com/macros/s/AKfycbxB6QLVm6P1Uo1j4dKIAA9v3HUlLAjQdRqBvOxv6VQUWKkfbRmSi7AUuV8CxYuWkLw/exec';
-function mk(ok,bad){return new Proxy({},{get(_,k){if(k==='withSuccessHandler')return h=>mk(h,bad);if(k==='withFailureHandler')return h=>mk(ok,h);
- return(...a)=>{fetch(EXEC,{method:'POST',body:JSON.stringify({fn:k,args:a}),credentials:'omit',redirect:'follow'}).then(r=>r.json())
+function mk(ok,bad,op){return new Proxy({},{get(_,k){if(k==='withSuccessHandler')return h=>mk(h,bad,op);if(k==='withFailureHandler')return h=>mk(ok,h,op);if(k==='withUserObject')return u=>mk(ok,bad,u);
+ return(...a)=>{fetch(EXEC,{method:'POST',body:JSON.stringify(op?{fn:k,args:a,op:op}:{fn:k,args:a}),credentials:'omit',redirect:'follow'}).then(r=>r.json())
   .then(j=>{if(j&&j.ok){ok&&ok(j.r)}else{bad&&bad(new Error((j&&j.e)||'No answer from the book club'))}})
   .catch(e=>{bad&&bad(new Error('Could not reach the book club. Check your internet and try again.'))})}}})}
 window.google={script:{run:mk(null,null)}};})();
@@ -144,6 +144,8 @@ header h1{transform:rotate(-1deg)}
 .bellitem .ic{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:18px;background:#f6e9f0}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;display:none;z-index:40}
 .loading{padding:60px 16px;text-align:center;color:var(--soft)}
+#obBar{position:fixed;left:50%;transform:translateX(-50%);top:calc(8px + env(safe-area-inset-top));z-index:60;background:var(--plum);color:#fff;border-radius:999px;padding:6px 14px;font-size:13px;box-shadow:0 4px 14px rgba(40,10,30,.3);max-width:92vw}
+#obBar.stuck{background:#8a1c1c;border-radius:14px}#obBar .link{color:#ffd0e6;font-weight:800}
 .foot{text-align:center;padding:0 16px 28px}.foot .link{font-weight:700;color:var(--plum)}
 :focus-visible{outline:3px solid var(--pink);outline-offset:2px}
 nav button i{font-style:normal;margin-right:6px}nav button s{display:none;text-decoration:none}
@@ -211,6 +213,81 @@ const toastUndo=(m,fn)=>{const t=$('#toast');t.innerHTML='';t.append(m+' ');cons
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)};
 const run=(fn,...a)=>new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(e=>{toast(pickL(['Well, shit. That exploded: ','Gremlins in the system, damn it: ','Rude. Something broke: '])+(e.message||e));rej(e)})[fn](TOKEN,...a));
 
+/* ---------- saving in the background ----------
+   Changes show on screen straight away and go into an outbox on the phone (localStorage), sent one at a time, in order.
+   Each carries an op id so a retry of a save that already landed isn't done twice. Nothing is dropped quietly:
+   network trouble = keep it and retry (also when the app reopens or the phone comes back online);
+   the server saying no = undo on screen and say why. */
+const OBK='bc_outbox';let OB=[];try{OB=JSON.parse(localStorage.getItem(OBK)||'[]')}catch(e){OB=[]}
+const obSave=()=>{try{localStorage.setItem(OBK,JSON.stringify(OB))}catch(e){}};
+const hex10=()=>Array.from(crypto.getRandomValues(new Uint8Array(5)),x=>x.toString(16).padStart(2,'0')).join('');
+let obBusy=false,obTimer=0,obFailAt=0;
+const netErr=e=>/reach|network|fetch|timeout|timed out|load failed|offline|lock|busy|too many|exceeded|service|try again|No answer/i.test(String((e&&e.message)||e));
+// New books get their id on the phone, so the book can open straight away; an existing copy keeps its id
+function addLocal(b){const ex=Object.values(D.books).find(x=>norm(x.title)===norm(b.title)&&sameAuthor(x.author,b.author));b.id=ex?ex.id:hex10();save('addBook',b);return b.id}
+const callOp=op=>new Promise((res,rej)=>{const to=setTimeout(()=>rej(new Error('timeout')),45000);
+  google.script.run.withUserObject(op.id).withSuccessHandler(r=>{clearTimeout(to);res(r)}).withFailureHandler(e=>{clearTimeout(to);rej(e)})[op.fn](op.tok||TOKEN,...op.args)});
+let obSeq=0,obLast={k:'',t:0};function save(fn,...args){
+  // A double tap sends the same thing twice within a second or two: keep only the first
+  const k=fn+JSON.stringify(fn==='addNote'?args.slice(0,5):args);if(k===obLast.k&&Date.now()-obLast.t<2500){const q=OB.find(o=>o.k===k);if(q)return q}obLast={k,t:Date.now()};
+  obSeq++;const op={id:hex10()+hex10(),fn,args,k,tok:TOKEN,at:Date.now(),tries:0};OB.push(op);obSave();applyOp(op);obPaint();obKick();return op}
+async function obKick(){
+  if(obBusy||!OB.length)return;obBusy=true;clearTimeout(obTimer);
+  while(OB.length){const op=OB[0];
+    try{const r=await callOp(op);OB.shift();obSave();afterOp(op,r);obFailAt=0}
+    catch(e){
+      if(!netErr(e)){OB.shift();obSave();toast(pickL(['That didn’t save, sorry: ','Nope, the book club refused: '])+((e&&e.message)||e));obDirty=true;continue}
+      op.tries++;obSave();if(!obFailAt)obFailAt=Date.now();obBusy=false;obPaint();
+      obTimer=setTimeout(obKick,Math.min(60000,2000*Math.pow(2,Math.min(op.tries,5))));return}
+  }
+  obBusy=false;obPaint();obSync();
+}
+let obDirty=false;
+// After the outbox empties, quietly fetch everything again so the screen matches what's saved (never redraws a pop-up you're typing in)
+let syncT=0;function obSync(){clearTimeout(syncT);syncT=setTimeout(async()=>{if(OB.length)return;const seq=obSeq;let d;try{d=await new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(rej).getAll(TOKEN))}catch(e){return}
+  if(OB.length||seq!==obSeq)return;try{localStorage.setItem(CK,JSON.stringify(d))}catch(e){}const keepOpen=openId;D=shape(d);D.links=d.links||[];D.club=d.club||[];D.vapid=d.vapid||'';
+  const typing=document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&!$('#scrim').contains(document.activeElement);
+  if(!typing)render();renderBell();renderHours();
+  if(obDirty&&keepOpen&&modalOpen()&&$('#modal').dataset.kind==='book'&&!$('#modal textarea:focus'))openBook(keepOpen);obDirty=false},1200)}
+function obPaint(){let el=$('#obBar');if(!el){el=document.createElement('div');el.id='obBar';document.body.appendChild(el)}
+  const stuck=OB.length&&obFailAt&&(navigator.onLine===false||OB[0].tries>=2||Date.now()-obFailAt>8000);
+  el.className=stuck?'stuck':'';el.hidden=!OB.length||(!stuck&&!(OB[0]&&Date.now()-OB[0].at>4000));
+  el.innerHTML=stuck?`⚠️ ${OB.length} change${OB.length>1?'s':''} not saved yet. ${navigator.onLine===false?'You’re offline. ':''}They’re safe on this phone and I’ll keep trying. <button class="link" id="obRetry">Try now</button>`:`☁️ Saving…`;
+  clearTimeout(obPaint.t);if(OB.length)obPaint.t=setTimeout(obPaint,3000)}
+addEventListener('online',()=>{obFailAt=0;obKick()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')obKick()});
+const today=()=>D.today||new Date().toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric',timeZone:'Australia/Melbourne'}).replace(/\./g,'');
+// What each save looks like on screen before the server answers (also re-applied after a reload while saves are still waiting)
+function applyOp(op){const a=op.args,me=D.me,R=D.R[me];switch(op.fn){
+  case 'setShelf':{const [id,p]=a,s=(D.shelf[id]=D.shelf[id]||{});if(p.remove){delete s[me];break}
+    const x=s[me]=s[me]||{format:me==='hanna'?'Audiobook':'Book'},was=x.status||'';
+    [['Status','status'],['Format','format'],['Started','started'],['Finished','finished'],['Rating','rating'],['Review','review']].forEach(([k,f])=>{if(p[k]!=null)x[f]=String(p[k])});
+    if(x.status!==was&&x.status==='Reading'&&!x.started)x.started=today();
+    if(x.status!==was&&(x.status==='Read'||x.status==='Did not finish')&&!x.finished)x.finished=today();x.updated=new Date().toISOString();break}
+  case 'addBook':{const b=a[0];if(!D.books[b.id])D.books[b.id]={id:b.id,title:b.title,author:b.author,series:b.series||'',no:b.no||'',cover:b.cover||'',year:b.year||'',by:me,genres:[]};
+    if(b.series){const s=D.series.find(x=>x.name===b.series);if(s){if(!s.order.some(o=>norm(o.t)===norm(b.title)))s.order.splice(Math.max(0,Math.min(s.order.length,(Number(b.no)||s.order.length+1)-1)),0,{t:b.title})}else D.series.push({name:b.series,author:b.author,order:[{t:b.title}],up:'',upd:'',notes:''})}
+    if(b.status)applyOp({fn:'setShelf',args:[b.id,{Status:b.status,Format:b.format,Rating:b.rating,Review:b.review}]});break}
+  case 'addNote':{const [bid,text,to,type,sp,id]=a;if((D.notes[bid]||[]).some(n=>n.id===id))break;(D.notes[bid]=D.notes[bid]||[]).push({id,from:me,to:to||'',type:type||'comment',text,at:new Date().toISOString().slice(0,16).replace('T',' '),sp:!!sp});break}
+  case 'guess':{const [bid,to,v]=a;const L=(D.notes[bid]=D.notes[bid]||[]);const o=L.find(n=>n.type==='guess'&&n.from===me&&n.to===to);if(o)o.text=String(v);else L.push({id:'g'+op.id,from:me,to,type:'guess',text:String(v),at:'',sp:false});break}
+  case 'deleteNote':Object.values(D.notes).forEach(L=>{const i=L.findIndex(n=>n.id===a[0]);if(i>=0)L.splice(i,1)});break
+  case 'setSpoiler':Object.values(D.notes).forEach(L=>L.forEach(n=>{if(n.id===a[0])n.sp=!!a[1]}));break
+  case 'editBook':{const b=D.books[a[0]],p=a[1];if(b){if(p.Title!=null)b.title=String(p.Title).trim();if(p.Author!=null)b.author=String(p.Author).trim();if(p.Series!=null)b.series=String(p.Series).trim();if(p.No!=null)b.no=String(p.No).trim();if(p.Cover!=null)b.cover=p.Cover}break}
+  case 'editSeries':{const s=D.series.find(x=>x.name===a[0]),p=a[1];if(s){if(p.Upcoming!=null)s.up=p.Upcoming;if(p.UpcomingDate!=null)s.upd=p.UpcomingDate;if(p.Notes!=null)s.notes=p.Notes}break}
+  case 'toggleFave':{const f=R.faves=R.faves||{list:[],manual:[],auto:[]};f.list=f.list.filter(x=>x.toLowerCase()!==a[0].toLowerCase());if(a[1])f.list.push(a[0]);f.list.sort();break}
+  case 'setLibraries':R.libraries=a[0];break
+  case 'setNarrators':R.narrators=a[0];break
+  case 'setGoal':{R.goals=R.goals||{};const n=Number(a[1])||0;if(n>0)R.goals[a[0]]=n;else delete R.goals[a[0]];break}
+  case 'setResetDay':R.resetDay=Number(a[0])||0;break
+  case 'setHoursPing':R.hoursPing=!!a[0];break
+  case 'markRead':D.bell.forEach(b=>{if(a[0]==='all'||(a[0]||[]).includes(b.id))b.read='yes'});break
+}}
+// The server may file a new book under an existing copy: switch everything over to its id
+function afterOp(op,r){if(op.fn==='addBook'&&r&&r!==op.args[0].id){const o=op.args[0].id;
+  if(D.books[o]){if(!D.books[r])D.books[r]={...D.books[o],id:r};delete D.books[o]}
+  if(D.shelf[o]){D.shelf[r]=Object.assign(D.shelf[r]||{},D.shelf[o]);delete D.shelf[o]}
+  if(D.notes[o]){D.notes[r]=(D.notes[r]||[]).concat(D.notes[o]);delete D.notes[o]}
+  OB.forEach(x=>{x.args=JSON.parse(JSON.stringify(x.args).split('"'+o+'"').join('"'+r+'"'))});obSave();if(openId===o)openId=r;obDirty=true}}
+
 function shape(d){
   const books={},shelf={},notes={};
   d.books.forEach(b=>books[b[0]]={id:b[0],title:b[1],author:b[2],series:b[3],no:b[4],cover:b[5],year:b[6],by:b[7],genres:(b[8]||'').split(',').map(x=>x.trim()).filter(Boolean)});
@@ -220,8 +297,15 @@ function shape(d){
   return {me:d.me,R,readers:d.readers,books,shelf,notes,bell:d.bell.map(b=>({id:b[0],type:b[1],book:b[2],text:b[3],from:b[4],at:b[5],read:b[6],extra:b[7]})).reverse(),
     series:d.series.map(s=>{let o=[];try{o=JSON.parse(s[2]||'[]')}catch(e){}return {name:s[0],author:s[1],order:o,up:s[3],upd:s[4],notes:s[5]}}),today:d.today};
 }
+// Opening the app shows the last copy straight away (kept on this phone), then swaps in fresh data when it arrives
+const CK='bc_cache_'+String(TOKEN).slice(-8);
 async function load(){
-  const d=await run('getAll');D=shape(d);D.links=d.links||[];D.club=d.club||[];D.vapid=d.vapid||'';pickPal();
+  if(!load.done&&!load.cached){load.cached=1;let c=null;try{c=JSON.parse(localStorage.getItem(CK)||'null')}catch(e){}if(c){try{paint(c)}catch(e){}}}
+  const d=await run('getAll');try{localStorage.setItem(CK,JSON.stringify(d))}catch(e){}
+  paint(d);
+}
+function paint(d){
+  D=shape(d);D.links=d.links||[];D.club=d.club||[];D.vapid=d.vapid||'';OB.forEach(o=>(o.tok||TOKEN)===TOKEN&&applyOp(o));pickPal();if(OB.length)setTimeout(()=>{obPaint();obKick()},300);
   if(!who){who=D.me;serWho=D.me}
   $('#hello').textContent=pickL(['Hi '+D.R[D.me].name+'. Touch grass? Never heard of her.','Welcome back, '+D.R[D.me].name+'. The TBR pile bred while you were gone. Disgusting.',D.R[D.me].name+', reading with '+nameList(others().map(r=>r.name))+'. Judging each other’s shit taste since 2026.','Oh look, '+D.R[D.me].name+' is avoiding real life again.','Hi '+D.R[D.me].name+'. One more chapter, right? 🙃']);
   renderHours();
@@ -229,7 +313,7 @@ async function load(){
   render();renderBell();
   if(!load.done)history.replaceState({v:view},'');
   if(!load.done&&/[?&]bell=1/.test(location.search)&&!$('#scrim').classList.contains('open'))openBell();load.done=1;
-  if(openId&&$('#scrim').classList.contains('open')&&$('#modal').dataset.kind==='book')openBook(openId);
+  if(openId&&$('#scrim').classList.contains('open')&&$('#modal').dataset.kind==='book'&&!$('#modal').contains(document.activeElement))openBook(openId);
 }
 let pal=null;
 const others=()=>D.readers.filter(r=>r.key!==D.me);
@@ -360,7 +444,7 @@ async function fillNarr(id){
   if(!n||!n.length){box.innerHTML='';return}
   box.innerHTML='🎙️ Narrated by '+n.map(x=>`<button class="link" data-narr="${esc(x.id)}" data-nname="${esc(x.name)}"><b>${esc(x.name)}</b></button>${isFaveN(x.id)?' 💜':` <button class="link small" data-addnarr="${esc(x.id)}" data-nname="${esc(x.name)}">＋ fave</button>`}`).join(', ');
 }
-async function saveNarr(list){await run('setNarrators',list);D.R[D.me].narrators=list}
+async function saveNarr(list){save('setNarrators',list)}
 // Everything one narrator has narrated, across the viewer's libraries
 async function openNarrator(id,name){
   openModal(`<h2>🎙️ ${esc(name)}</h2><p class="small">${pickL(['Rounding up every book this voice has been in. Stalker behaviour, again.','Raiding the library catalogues. Hold your damn horses.','Listening for that voice everywhere…'])}</p>`,'narr');
@@ -941,9 +1025,8 @@ function showInfo(id){
 async function saveMine(){
   const id=openId,st=$('#mSt').value;
   const p={Status:st,Format:$('#mFm').value,Rating:$('#modal').dataset.rating||'',Review:$('#mRv').value,Started:dateVal('mS'),Finished:dateVal('mF')};
-  if(!st){if(D.shelf[id]&&D.shelf[id][D.me]){await run('setShelf',id,{remove:true});toast(pickL(['Yeeted off your shelf.','Gone. We never speak of that shit again.']))}closeModal();return load()}
-  $('#mSave').disabled=true;$('#mSave').textContent='Saving…';
-  await run('setShelf',id,p);toast(saveSass(st,p.Rating));await load();
+  if(!st){if(D.shelf[id]&&D.shelf[id][D.me]){save('setShelf',id,{remove:true});toast(pickL(['Yeeted off your shelf.','Gone. We never speak of that shit again.']))}closeModal();return render()}
+  save('setShelf',id,p);toast(saveSass(st,p.Rating));render();openBook(id);
 }
 function openRec(){
   const b=D.books[openId],o=other(),os=others();
@@ -1094,10 +1177,11 @@ document.addEventListener('click',async e=>{
   if(t.closest('#nav')&&d.v){if(d.v!==view){view=d.v;render();navPush()}else render();return}
   if(d.close!==undefined){closeModal();return}
   if(d.open){openBook(d.open);return}
+  if(t.id==='obRetry'){obFailAt=0;OB.forEach(x=>x.tries=0);clearTimeout(obTimer);obPaint();obKick();return}
   if(d.share!==undefined&&t.dataset.on!==undefined){t.disabled=true;const on=t.dataset.on==='1',nm=((D.club.find(m=>m.key===d.share))||{}).name||'them';await run('setShare',d.share,on);if(d.bid)await run('markRead',[d.bid]).catch(()=>{});toast(on?pickL(['Offer sent to '+nm+'. If they say yes, you’ll see each other’s shelves.','Shared with '+nm+'. Brave.']):pickL(['Done. '+nm+' can’t see your shelves now. Ice cold. Savage.','Unshared. We don’t talk about '+nm+'.']));await load();if($('#modal').dataset.kind==='bell')openBell();return}
   if(d.resort){render();scrollTo({top:0,behavior:'smooth'});return}
   if(d.slibgo){const box=t.closest('[data-slib]');if(box){delete box.dataset.done;box.dataset.auto='1';const r=await (async()=>{box.innerHTML='<span class="small">🎧 Checking Libby…</span>';return libbyQuick(box.dataset.st,box.dataset.sa)})();box.dataset.done=1;box.innerHTML=r.none?`<button class="link" data-goto="faves">🎧 Add your libraries to see if it’s in</button>`:r.h}return}
-  if(d.hrping!==undefined){const on=d.hrping==='1';try{localStorage.setItem('bc_hrask_'+D.me,'no')}catch(e){}if(on){await run('setHoursPing',true);toast('Done. The 🔔 will yell on reset day.')}else toast('No worries. Change it any time by tapping your hours countdown.');return load()}
+  if(d.hrping!==undefined){const on=d.hrping==='1';try{localStorage.setItem('bc_hrask_'+D.me,'no')}catch(e){}if(on){save('setHoursPing',true);toast('Done. The 🔔 will yell on reset day.')}else toast('No worries. Change it any time by tapping your hours countdown.');return renderHours()}
   if(d.secgo){showSec(d.secgo);return}
   if(d.jump){const x=document.getElementById(d.jump);if(x){const g=secOf(x);if(g&&showSec(g))return;x.scrollIntoView({behavior:'smooth',block:'start'})}return}
   if(d.goto){view=d.goto;try{if(d.goto==='faves')localStorage.setItem('bc_sec_faves','🎧 Libraries')}catch(e){}render();navPush('🎧 Libraries');setTimeout(()=>{const x=$('#libIn');if(x){x.scrollIntoView({behavior:'smooth',block:'center'});x.focus()}},50);return}
@@ -1108,14 +1192,14 @@ document.addEventListener('click',async e=>{
   if(d.st){stF=d.st;q='';render();return}
   if(d.mood){mood=d.mood;picked=null;pickTried=true;doPick();render();return}
   if(d.ywho){yWho=d.ywho;render();return}
-  if(d.joinlib){t.disabled=true;const cur=(D.R[D.me].libraries||[]).filter(l=>l.key!==d.joinlib);cur.push({key:d.joinlib,name:d.jname||d.joinlib});await run('setLibraries',cur);Object.keys(LIBC).forEach(k=>delete LIBC[k]);toast(pickL(['Welcome to the free-books club 🎉','Look at you, a library card. Bloody proud of you.']));await load();if(openId&&$('#scrim').classList.contains('open'))openBook(openId);return}
+  if(d.joinlib){t.disabled=true;const cur=(D.R[D.me].libraries||[]).filter(l=>l.key!==d.joinlib);cur.push({key:d.joinlib,name:d.jname||d.joinlib});save('setLibraries',cur);Object.keys(LIBC).forEach(k=>delete LIBC[k]);toast(pickL(['Welcome to the free-books club 🎉','Look at you, a library card. Bloody proud of you.']));render();if(openId&&$('#scrim').classList.contains('open'))openBook(openId);return}
   if(d.author){openAuthor(d.author);return}
   if(d.tbr!==undefined){const r=JSON.parse($('#modal').dataset.rows)[+d.tbr],a=$('#modal').dataset.author;t.disabled=true;t.textContent='Adding…';
-    await run('addBook',{title:r.title,author:a,cover:r.cover,year:r.year,status:'Want to read',format:D.me==='hanna'?'Audiobook':'Book'});
-    toast(pickL(['Added to the TBR. It joins the hostages.','On the pile. Will you read it? Doubt it.','TBR’d. Ambitious. Delusional, but ambitious.']));t.outerHTML='<span class="pvdone">✅ On your TBR</span>';load();return}
-  if(d.unlib){await run('setLibraries',(D.R[D.me].libraries||[]).filter(l=>l.key!==d.unlib));toast('Removed');return load()}
+    addLocal({title:r.title,author:a,cover:r.cover,year:r.year,status:'Want to read',format:D.me==='hanna'?'Audiobook':'Book'});
+    toast(pickL(['Added to the TBR. It joins the hostages.','On the pile. Will you read it? Doubt it.','TBR’d. Ambitious. Delusional, but ambitious.']));t.outerHTML='<span class="pvdone">✅ On your TBR</span>';return}
+  if(d.unlib){save('setLibraries',(D.R[D.me].libraries||[]).filter(l=>l.key!==d.unlib));toast('Removed');return render()}
   if(d.yyear){yYear=+d.yyear;render();return}
-  if(d.startread){t.disabled=true;await run('setShelf',d.startread,{Status:'Reading'});toast(pickL(['Enjoy! See you never 📖','On your Reading shelf. Hydrate. Ignore your family.','Great choice. I chose it, so obviously it’s bloody great.']));picked=null;pickTried=false;await load();return openBook(d.startread)}
+  if(d.startread){save('setShelf',d.startread,{Status:'Reading'});toast(pickL(['Enjoy! See you never 📖','On your Reading shelf. Hydrate. Ignore your family.','Great choice. I chose it, so obviously it’s bloody great.']));picked=null;pickTried=false;render();return openBook(d.startread)}
   if(d.grate!==undefined){let v=Number(d.grate);const r=t.getBoundingClientRect();if(e.clientX-r.left<r.width/2)v-=.5;$('#modal').dataset.guess=v;
     t.closest('.grate').querySelectorAll('button').forEach((x,i)=>{const f=v>=i+1?100:v>=i+.5?50:0;x.querySelector('span').style.width=f+'%'});return}
   if(d.ser){openSeries(d.ser);return}
@@ -1124,59 +1208,59 @@ document.addEventListener('click',async e=>{
   if(d.pick){openPick(results[+d.pick]);return}
   if(d.unfave){const a=d.unfave;
     if(t.dataset.armed!=='1'){t.dataset.armed='1';t.textContent='Sure? Tap again';t.classList.remove('alt');t.classList.add('pink');clearTimeout(t._h);t._h=setTimeout(()=>{t.dataset.armed='';t.textContent='Remove';t.classList.add('alt');t.classList.remove('pink')},4000);return}
-    t.disabled=true;await run('toggleFave',a,false);await load();toastUndo('Removed '+a+'.',async()=>{await run('toggleFave',a,true);toast(a+' is back. Crisis averted.');await load()});return}
+    save('toggleFave',a,false);render();toastUndo('Removed '+a+'.',async()=>{save('toggleFave',a,true);toast(a+' is back. Crisis averted.');render()});return}
   if(d.narr){return openNarrator(d.narr,d.nname||'')}
   if(d.addnarr){if(isFaveN(d.addnarr))return;t.disabled=true;await saveNarr(myNarr().concat([{id:String(d.addnarr),name:d.nname||''}]));toast(pickL([d.nname+' is now a fave narrator. Their voice lives in your head rent-free.','Added '+d.nname+'. Obsessed? A little.']));t.outerHTML='💜';if(view==='faves')render();return}
   if(d.unnarr){const n=myNarr().find(x=>String(x.id)===String(d.unnarr));
     if(t.dataset.armed!=='1'){t.dataset.armed='1';t.textContent='Sure? Tap again';t.classList.remove('alt');t.classList.add('pink');clearTimeout(t._h);t._h=setTimeout(()=>{t.dataset.armed='';t.textContent='Remove';t.classList.add('alt');t.classList.remove('pink')},4000);return}
     t.disabled=true;await saveNarr(myNarr().filter(x=>String(x.id)!==String(d.unnarr)));render();toastUndo('Removed '+(n?n.name:'them')+'.',async()=>{await saveNarr(myNarr().concat([n]));toast((n?n.name:'They')+' is back.');render()});return}
   if(d.ntbr!==undefined){const r=JSON.parse($('#modal').dataset.rows)[+d.ntbr];t.disabled=true;t.textContent='Adding…';
-    await run('addBook',{title:r.title,author:r.author,cover:r.cover,year:r.year,status:'Want to read',format:'Audiobook'});
-    toast(pickL(['Added to the TBR. Another voice to fall asleep to.','TBR’d. Your ears are overbooked.']));t.outerHTML='<span class="pvdone">✅ On your TBR</span>';load();return}
+    addLocal({title:r.title,author:r.author,cover:r.cover,year:r.year,status:'Want to read',format:'Audiobook'});
+    toast(pickL(['Added to the TBR. Another voice to fall asleep to.','TBR’d. Your ears are overbooked.']));t.outerHTML='<span class="pvdone">✅ On your TBR</span>';return}
   if(d.pv!==undefined){const m=$('#modal'),r=JSON.parse(m.dataset.rows)[+d.pv];return openPreview(r,m.dataset.kind==='narr'?'ntbr':'tbr',+d.pv)}
   if(d.pvtbr!==undefined){const r=PV[openId];if(!r)return;t.disabled=true;t.textContent='Adding…';
-    await run('addBook',{title:r.title,author:r.author,cover:r.cover,year:r.year,status:'Want to read',format:r.from==='ntbr'?'Audiobook':(D.me==='hanna'?'Audiobook':'Book')});
+    addLocal({title:r.title,author:r.author,cover:r.cover,year:r.year,status:'Want to read',format:r.from==='ntbr'?'Audiobook':(D.me==='hanna'?'Audiobook':'Book')});
     toast(pickL(['Added to the TBR. It joins the hostages.','On the pile. Will you read it? Doubt it.','TBR’d. Ambitious. Delusional, but ambitious.']));
     t.outerHTML='<span class="pvdone">✅ On your TBR</span>';
     const top=mStack[mStack.length-1];if(top){const x=document.createElement('div');x.innerHTML=top.html;const bt=x.querySelector(`[data-${r.from}="${r.idx}"]`);if(bt)bt.outerHTML='<span class="pvdone">✅ On your TBR</span>';top.html=x.innerHTML}
     load();return}
   if(d.pvback!==undefined){history.back();return}
   if(d.reveal&&t.classList.contains('spoil')){t.classList.add('show');delete t.dataset.reveal;return}
-  if(d.spnote){t.disabled=true;await run('setSpoiler',d.spnote,d.on==='1');toast(d.on==='1'?'Hidden behind a spoiler warning. Crisis averted.':'Spoiler warning removed. Living dangerously.');await load();return openBook(openId)}
+  if(d.spnote){save('setSpoiler',d.spnote,d.on==='1');toast(d.on==='1'?'Hidden behind a spoiler warning. Crisis averted.':'Spoiler warning removed. Living dangerously.');return openBook(openId)}
   if(d.clrdate){const e=$('#'+d.clrdate);if(e){e.value='';if(e.type!=='date'){e.type='date'}}return}
-  if(d.delnote){await run('deleteNote',d.delnote);return load()}
-  if(d.bopen){run('markRead',[d.bid]);openBook(d.bopen);return}
-  if(d.want){run('markRead',[d.bid]);openAdd(d.want);return}
-  if(d.cover){await run('editBook',openId,{Cover:d.cover});toast('Cover updated');await load();openBook(openId);return}
+  if(d.delnote){const q=OB.findIndex(o=>o.fn==='addNote'&&o.args[5]===d.delnote&&o!==OB[0]);if(q>0){OB.splice(q,1);obSave()}else save('deleteNote',d.delnote);applyOp({fn:'deleteNote',args:[d.delnote]});obPaint();render();if(openId&&modalOpen()&&$('#modal').dataset.kind==='book')openBook(openId);return}
+  if(d.bopen){if(d.bid)save('markRead',[d.bid]);renderBell();openBook(d.bopen);return}
+  if(d.want){if(d.bid)save('markRead',[d.bid]);renderBell();openAdd(d.want);return}
+  if(d.cover){save('editBook',openId,{Cover:d.cover});toast('Cover updated');render();openBook(openId);return}
   switch(t.id){
     case 'addBtn':return openAdd();
     case 'libAdd':{let k=$('#libIn').value.trim().replace(/^.*libbyapp\.com\/library\//i,'').split(/[\/?#\s]/)[0].toLowerCase();if(!k)return;t.disabled=true;
       let name='';try{const r=await fetch('https://thunder.api.overdrive.com/v2/libraries/'+encodeURIComponent(k));if(r.ok)name=(await r.json()).name||''}catch(e){}
       if(!name){t.disabled=false;return toast('Couldn’t find a Libby library called “'+k+'”')}
       const cur=(D.R[D.me].libraries||[]).filter(l=>l.key!==k);cur.push({key:k,name:name.replace(/ (Libraries|Library Service|City Libraries|Library)$/i,'')});
-      await run('setLibraries',cur);toast('Added '+name);return load()}
+      save('setLibraries',cur);toast('Added '+name);return render()}
     case 'setHours':return openHours();
-    case 'hrSave':{const v=Number($('#hrIn').value)||0;if(v<0||v>31)return toast('A day of the month, babe. 1 to 31.');t.disabled=true;await run('setResetDay',v);const hp=!!($('#hrPing')&&$('#hrPing').checked);if(hp!==!!D.R[D.me].hoursPing)await run('setHoursPing',hp);try{localStorage.setItem('bc_hrask_'+D.me,'no')}catch(e){}toast(v?'Countdown set. The clock is ticking ⏳':'Countdown removed');closeModal();return load()}
+    case 'hrSave':{const v=Number($('#hrIn').value)||0;if(v<0||v>31)return toast('A day of the month, babe. 1 to 31.');const hp=!!($('#hrPing')&&$('#hrPing').checked);save('setResetDay',v);if(hp!==!!D.R[D.me].hoursPing)save('setHoursPing',hp);try{localStorage.setItem('bc_hrask_'+D.me,'no')}catch(e){}toast(v?'Countdown set. The clock is ticking ⏳':'Countdown removed');closeModal();return renderHours()}
     case 'pickBtn':pickTried=true;doPick();return render();
     case 'libBtn':delete LIBC[openId];return checkLibby(openId);
-    case 'gSave':{const v=Number($('#modal').dataset.guess||0);if(!v)return toast('Tap some stars first, psychic.');t.disabled=true;await run('guess',openId,t.dataset.gto||other().key,v);toast('Locked in 🔮 No peeking.');await load();return openBook(openId)}
-    case 'goalBtn':{const v=Number($('#goalIn').value)||0;t.disabled=true;await run('setGoal',String(yYear),v);toast(v?'Goal saved':'Goal cleared');return load()}
+    case 'gSave':{const v=Number($('#modal').dataset.guess||0);if(!v)return toast('Tap some stars first, psychic.');save('guess',openId,t.dataset.gto||other().key,v);toast('Locked in 🔮 No peeking.');return openBook(openId)}
+    case 'goalBtn':{const v=Number($('#goalIn').value)||0;save('setGoal',String(yYear),v);toast(v?'Goal saved':'Goal cleared');return render()}
     case 'bellBtn':return openBell();
-    case 'readAll':await run('markRead','all');D.bell.forEach(b=>b.read='yes');renderBell();return openBell();
+    case 'readAll':save('markRead','all');renderBell();return openBell();
     case 'aGo':return doSearch();
     case 'aManual':return openPick({title:$('#aQ')?.value.split(/\s+by\s+/i)[0]||'',author:($('#aQ')?.value.split(/\s+by\s+/i)[1])||addCtx.author||'',cover:''});
     case 'pSave':{const r=JSON.parse($('#modal').dataset.pick);t.disabled=true;t.textContent='Adding…';
-      const id=await run('addBook',{title:$('#pT').value.trim(),author:$('#pA').value.trim(),cover:r.cover,isbn:r.isbn,year:r.year,series:serVal('pS'),no:$('#pN').value.trim(),status:$('#pSt').value,format:$('#pFm').value,rating:$('#modal').dataset.rating||''});
-      toast(pickL(['Added. The pile grows. Your shelf is screaming.','On the shelf. Your bank account thanks Libby.','Added! Now actually read the damn thing.']));await load();return openBook(id)}
+      const id=addLocal({title:$('#pT').value.trim(),author:$('#pA').value.trim(),cover:r.cover,isbn:r.isbn,year:r.year,series:serVal('pS'),no:$('#pN').value.trim(),status:$('#pSt').value,format:$('#pFm').value,rating:$('#modal').dataset.rating||''});
+      toast(pickL(['Added. The pile grows. Your shelf is screaming.','On the shelf. Your bank account thanks Libby.','Added! Now actually read the damn thing.']));render();return openBook(id)}
     case 'mSave':return saveMine();
     case 'recBtn':return openRec();
-    case 'rSend':{const tx=$('#rTx').value.trim()||'READ THIS. That’s it. That’s the whole damn message.';const to=($('#rTo')&&$('#rTo').value)||other().key;t.disabled=true;await run('addNote',openId,tx,to,'rec');toast(pickL(['Sent. '+D.R[to].name+' has been warned.','Delivered. No take-backs, no refunds.']));await load();return openBook(openId)}
-    case 'nSend':{const tx=$('#nTx').value.trim();if(!tx)return;t.disabled=true;await run('addNote',openId,tx,'','comment',!!($('#nSp')&&$('#nSp').checked));await load();return openBook(openId)}
+    case 'rSend':{const tx=$('#rTx').value.trim()||'READ THIS. That’s it. That’s the whole damn message.';const to=($('#rTo')&&$('#rTo').value)||other().key;save('addNote',openId,tx,to,'rec',false,hex10());toast(pickL(['Sent. '+D.R[to].name+' has been warned.','Delivered. No take-backs, no refunds.']));return openBook(openId)}
+    case 'nSend':{const tx=$('#nTx').value.trim();if(!tx)return;save('addNote',openId,tx,'','comment',!!($('#nSp')&&$('#nSp').checked),hex10());return openBook(openId)}
     case 'editBtn':return openEdit();
-    case 'eSave':{t.disabled=true;await run('editBook',openId,{Title:$('#eT').value,Author:$('#eA').value,Series:serVal('eS'),No:$('#eN').value});toast('Saved');await load();return openBook(openId)}
+    case 'eSave':{save('editBook',openId,{Title:$('#eT').value,Author:$('#eA').value,Series:serVal('eS'),No:$('#eN').value});toast('Saved');render();return openBook(openId)}
     case 'eCover':{const b=D.books[openId];$('#covers').innerHTML='<div class="small">Looking…</div>';const r=await run('search',b.title+' by '+b.author);
       $('#covers').innerHTML='<div class="grid" style="margin-top:12px">'+r.filter(x=>x.cover).map(x=>`<button class="bk" data-cover="${esc(x.cover)}">${coverHtml({title:x.title,cover:x.cover})}<span class="a">${esc(x.year||'')}</span></button>`).join('')+'</div>';return}
-    case 'sSave':{await run('editSeries',d.name,{Upcoming:$('#sU').value.trim(),UpcomingDate:$('#sD').value.trim(),Notes:$('#sN').value.trim()});toast('Saved');closeModal();return load()}
+    case 'sSave':{save('editSeries',d.name,{Upcoming:$('#sU').value.trim(),UpcomingDate:$('#sD').value.trim(),Notes:$('#sN').value.trim()});toast('Saved');closeModal();return render()}
     case 'ideaBtn':{openModal(`<h2>Can we have this awesome feature? 💡</h2><p class="small">Pitch it. Hanna gets it in her 🔔 and will either build it or laugh her arse off. Possibly both.</p>
       <textarea id="idTx" rows="5" placeholder="Wouldn’t it be cool if…"></textarea><div class="row"><button class="btn pink" id="idSend">Send it to Hanna</button><button class="btn alt" data-close>Never mind</button></div>`,'idea');return}
     case 'idSend':{const tx=$('#idTx').value.trim();if(!tx)return toast('Type the idea first, genius.');t.disabled=true;try{await run('suggestIdea',tx)}catch(err){t.disabled=false;return}closeModal();toast(pickL(['Sent! Hanna’s been notified. Expect a dramatic reaction.','Idea delivered. Visionary behaviour. Bit cocky, but visionary.','Off it goes. If it gets built, you get bragging rights.']));return}
@@ -1188,7 +1272,7 @@ document.addEventListener('click',async e=>{
     case 'narrAdd':{const nm=$('#narrIn').value.trim();if(!nm)return;if(!libsFor().libs.length)return toast('Add a library first so I can look them up.');t.disabled=true;t.textContent='Looking…';
       const f=await findNarrator(nm);t.disabled=false;t.textContent='Add';if(!f)return toast('Couldn’t find a narrator called “'+nm+'” in your libraries. Check the spelling, genius.');
       if(isFaveN(f.id))return toast(f.name+' is already a fave.');await saveNarr(myNarr().concat([{id:f.id,name:f.name}]));toast('Added '+f.name+'.');return render()}
-    case 'favAdd':{const a=$('#favIn').value.trim();if(!a)return;await run('toggleFave',a,true);toast('Added '+a);return load()}
+    case 'favAdd':{const a=$('#favIn').value.trim();if(!a)return;save('toggleFave',a,true);toast('Added '+a);return render()}
   }
 });
 document.addEventListener('input',e=>{if(e.target.id==='q'){q=e.target.value;clearTimeout(window._qt);window._qt=setTimeout(()=>{render();const i=$('#q');i.focus();i.setSelectionRange(q.length,q.length)},250)}});
@@ -1198,7 +1282,7 @@ document.addEventListener('change',e=>{const ss=e.target.dataset&&e.target.datas
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if(e.key==='Enter'&&e.target.id==='aQ')doSearch();if(e.key==='Enter'&&e.target.id==='favIn')$('#favAdd').click()});
 $('#scrim').addEventListener('click',e=>{if(e.target.id==='scrim')closeModal()});
 load();
-setInterval(()=>{if(!$('#scrim').classList.contains('open')&&!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||''))load()},120000);
+setInterval(()=>{if(navigator.onLine!==false&&!OB.length&&!$('#scrim').classList.contains('open')&&!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||''))load()},120000);
 }
 </script>
 </body>
