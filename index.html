@@ -948,8 +948,7 @@ function openEdit(){
   openModal(`<h2>Edit book</h2>
     <div class="row"><label class="small">Title<input type="text" id="eT" value="${esc(b.title)}"></label></div>
     <div class="row"><label class="small">Author<input type="text" id="eA" value="${esc(b.author)}"></label></div>
-    <div class="row"><label class="small">Series name<input type="text" id="eS" value="${esc(b.series||'')}" list="serList"></label><label class="small" style="max-width:120px">Book #<input type="text" id="eN" value="${esc(b.no||'')}" inputmode="numeric"></label></div>
-    <datalist id="serList">${D.series.map(s=>`<option value="${esc(s.name)}">`).join('')}</datalist>
+    <div class="row"><label class="small">Series${serSelect('eS',b.series||(D.series.find(s=>s.order.some(o=>norm(o.t)===norm(b.title)))||{}).name||'')}</label><label class="small" style="max-width:120px">Book #<input type="text" id="eN" value="${esc(b.no||'')}" inputmode="numeric"></label></div>
     <div class="row"><button class="btn" id="eSave">Save</button><button class="btn alt" id="eCover">Find a different cover</button><button class="btn alt" data-open="${esc(openId)}">Back</button></div>
     <div id="covers"></div>`,'edit');
 }
@@ -963,15 +962,40 @@ function openSeries(name){
 }
 
 /* ---------- add book ---------- */
+/* Series pickers: a proper drop-down (not a type-and-pray box) so a book always lands in the series that already exists */
+const serSorted=()=>D.series.slice().sort((a,b)=>a.name.localeCompare(b.name));
+const serKey=n=>String(n||'').toLowerCase().replace(/our\b/g,'or').replace(/^the\s+/,'').replace(/\s+(trilogy|series|saga|duet|duology|books?)$/,'').replace(/[^a-z0-9]/g,'');
+const serFind=n=>D.series.find(s=>serKey(s.name)===serKey(n));
+function serSelect(id,cur){const hit=cur?serFind(cur):null,isNew=cur&&!hit;
+  return `<select id="${id}Sel" data-sersel="${id}"><option value="">Not part of a series</option>${serSorted().map(s=>`<option value="${esc(s.name)}" ${hit&&hit.name===s.name?'selected':''}>${esc(s.name)} (${esc(s.author)})</option>`).join('')}<option value="__new" ${isNew?'selected':''}>➕ A new series…</option></select>
+   <input type="text" id="${id}" placeholder="New series name" value="${isNew?esc(cur):''}" ${isNew?'':'hidden'} style="margin-top:6px">`}
+function serVal(id){const sel=$('#'+id+'Sel');if(!sel)return '';if(sel.value!=='__new')return sel.value;const v=$('#'+id).value.trim();const hit=v&&serFind(v);return hit?hit.name:v}
+const serNext=(name,title)=>{const s=D.series.find(x=>x.name===name);if(!s)return '';const i=s.order.findIndex(o=>norm(o.t)===norm(title||''));return String(i>=0?i+1:s.order.length+1)};
+let addCtx={};
 function openAdd(prefill){
-  openModal(`<h2>Add a book</h2><p class="small">Another one? You haven’t read the last 50. Bold. Search by title, or “title by author”, and I’ll find the cover.</p>
+  addCtx={};
+  openModal(`<h2>Add a book</h2><p class="small">Another one? You haven’t read the last 50. Bold.</p>
+   <label class="small">📚 Next in a series you’re already hooked on?<select id="aSer"><option value="">Nope, just search</option>${serSorted().map(s=>`<option value="${esc(s.name)}">${esc(s.name)} (${esc(s.author)})</option>`).join('')}</select></label>
+   <div id="aSerBooks"></div>
+   <p class="small" style="margin-top:12px">Or search by title, or “title by author”, and I’ll find the cover.</p>
    <div class="bar"><input type="search" class="grow" id="aQ" placeholder="e.g. The Housemaid by Freida McFadden" value="${esc(prefill||'')}"><button class="btn" id="aGo">Search</button></div>
    <div id="aRes"></div>`,'add');
   setTimeout(()=>{$('#aQ').focus();if(prefill)doSearch()},50);
 }
 let results=[];
+function serBooks(){const name=$('#aSer').value,box=$('#aSerBooks');addCtx={};if(!name){box.innerHTML='';$('#aQ').placeholder='e.g. The Housemaid by Freida McFadden';return}
+  const s=D.series.find(x=>x.name===name);addCtx={series:name,author:s.author};
+  const onMine=t=>Object.values(D.books).some(b=>norm(b.title)===norm(t)&&(D.shelf[b.id]||{})[D.me]);
+  box.innerHTML=`<label class="small">Which one?<select id="aSerBook"><option value="">Pick a book…</option>${s.order.map((o,i)=>`<option value="${i}">#${i+1} ${esc(o.t)}${onMine(o.t)?' ✅ on your shelves':''}</option>`).join('')}${s.up&&!s.order.some(o=>norm(o.t)===norm(s.up))?`<option value="up">#${s.order.length+1} ${esc(s.up)} 🔜${s.upd?' '+esc(s.upd):''}</option>`:''}<option value="other">Another one in this series (type it below)</option></select></label>`;
+  $('#aQ').placeholder='Title of the book (I’ll add “by '+s.author+'”)';
+}
+function serBookPick(){const v=$('#aSerBook').value,s=D.series.find(x=>x.name===addCtx.series);if(!s||v==='')return;
+  if(v==='other'){addCtx.no=String(s.order.length+1);$('#aQ').value='';$('#aQ').focus();return}
+  const t=v==='up'?s.up:s.order[+v].t;addCtx.no=v==='up'?String(s.order.length+1):String(+v+1);
+  $('#aQ').value=t+' by '+s.author;doSearch()}
 async function doSearch(){
-  const v=$('#aQ').value.trim();if(!v)return;
+  let v=$('#aQ').value.trim();if(!v)return;
+  if(addCtx.series&&!/\sby\s/i.test(v))v+=' by '+addCtx.author;
   $('#aRes').innerHTML='<div class="small">Rummaging through the stacks. Hold your horses…</div>';
   results=await run('search',v);
   $('#aRes').innerHTML=(results.map((r,i)=>`<button class="res" data-pick="${i}">${coverHtml({title:r.title,cover:r.cover})}<span><b>${esc(r.title)}</b><br><span class="small">${esc(r.author)}${r.year?' · '+esc(r.year):''}</span></span></button>`).join('')||'<div class="small">Nothing. Either it doesn’t exist or you spelled it wrong. (It’s the spelling.) Try fewer words.</div>')
@@ -982,8 +1006,7 @@ function openPick(r){
    ${r.desc?`<div class="about">${esc(r.desc)}</div>`:''}
    <div class="row"><label class="small">Title<input type="text" id="pT" value="${esc(r.title)}"></label><label class="small">Author<input type="text" id="pA" value="${esc(r.author)}"></label></div>
    <div class="row"><select id="pSt">${ST.map(t=>`<option ${t==='Want to read'?'selected':''}>${t}</option>`).join('')}</select><select id="pFm">${FMT.map(t=>`<option ${(D.me==='hanna'?'Audiobook':'Book')===t?'selected':''}>${t}</option>`).join('')}</select></div>
-   <div class="row"><label class="small">Series (optional)<input type="text" id="pS" list="serList2" placeholder="e.g. The Housemaid"></label><label class="small" style="max-width:120px">Book #<input type="text" id="pN" inputmode="numeric"></label></div>
-   <datalist id="serList2">${D.series.map(s=>`<option value="${esc(s.name)}">`).join('')}</datalist>
+   <div class="row"><label class="small">Series${serSelect('pS',addCtx.series||'')}</label><label class="small" style="max-width:120px">Book #<input type="text" id="pN" inputmode="numeric" value="${esc(addCtx.series?(addCtx.no||serNext(addCtx.series,r.title)):'')}"></label></div>
    ${rateHtml(D.me,0,true)}
    <div class="row"><button class="btn" id="pSave">Onto the pile</button></div>`,'pick');
   $('#modal').dataset.rating='';
@@ -1133,16 +1156,16 @@ document.addEventListener('click',async e=>{
     case 'bellBtn':return openBell();
     case 'readAll':await run('markRead','all');D.bell.forEach(b=>b.read='yes');renderBell();return openBell();
     case 'aGo':return doSearch();
-    case 'aManual':return openPick({title:$('#aQ')?.value.split(/\s+by\s+/i)[0]||'',author:($('#aQ')?.value.split(/\s+by\s+/i)[1])||'',cover:''});
+    case 'aManual':return openPick({title:$('#aQ')?.value.split(/\s+by\s+/i)[0]||'',author:($('#aQ')?.value.split(/\s+by\s+/i)[1])||addCtx.author||'',cover:''});
     case 'pSave':{const r=JSON.parse($('#modal').dataset.pick);t.disabled=true;t.textContent='Adding…';
-      const id=await run('addBook',{title:$('#pT').value.trim(),author:$('#pA').value.trim(),cover:r.cover,isbn:r.isbn,year:r.year,series:$('#pS').value.trim(),no:$('#pN').value.trim(),status:$('#pSt').value,format:$('#pFm').value,rating:$('#modal').dataset.rating||''});
+      const id=await run('addBook',{title:$('#pT').value.trim(),author:$('#pA').value.trim(),cover:r.cover,isbn:r.isbn,year:r.year,series:serVal('pS'),no:$('#pN').value.trim(),status:$('#pSt').value,format:$('#pFm').value,rating:$('#modal').dataset.rating||''});
       toast(pickL(['Added. The pile grows. Your shelf is screaming.','On the shelf. Your bank account thanks Libby.','Added! Now actually read the damn thing.']));await load();return openBook(id)}
     case 'mSave':return saveMine();
     case 'recBtn':return openRec();
     case 'rSend':{const tx=$('#rTx').value.trim()||'READ THIS. That’s it. That’s the whole damn message.';const to=($('#rTo')&&$('#rTo').value)||other().key;t.disabled=true;await run('addNote',openId,tx,to,'rec');toast(pickL(['Sent. '+D.R[to].name+' has been warned.','Delivered. No take-backs, no refunds.']));await load();return openBook(openId)}
     case 'nSend':{const tx=$('#nTx').value.trim();if(!tx)return;t.disabled=true;await run('addNote',openId,tx,'','comment',!!($('#nSp')&&$('#nSp').checked));await load();return openBook(openId)}
     case 'editBtn':return openEdit();
-    case 'eSave':{t.disabled=true;await run('editBook',openId,{Title:$('#eT').value,Author:$('#eA').value,Series:$('#eS').value,No:$('#eN').value});toast('Saved');await load();return openBook(openId)}
+    case 'eSave':{t.disabled=true;await run('editBook',openId,{Title:$('#eT').value,Author:$('#eA').value,Series:serVal('eS'),No:$('#eN').value});toast('Saved');await load();return openBook(openId)}
     case 'eCover':{const b=D.books[openId];$('#covers').innerHTML='<div class="small">Looking…</div>';const r=await run('search',b.title+' by '+b.author);
       $('#covers').innerHTML='<div class="grid" style="margin-top:12px">'+r.filter(x=>x.cover).map(x=>`<button class="bk" data-cover="${esc(x.cover)}">${coverHtml({title:x.title,cover:x.cover})}<span class="a">${esc(x.year||'')}</span></button>`).join('')+'</div>';return}
     case 'sSave':{await run('editSeries',d.name,{Upcoming:$('#sU').value.trim(),UpcomingDate:$('#sD').value.trim(),Notes:$('#sN').value.trim()});toast('Saved');closeModal();return load()}
@@ -1161,7 +1184,9 @@ document.addEventListener('click',async e=>{
   }
 });
 document.addEventListener('input',e=>{if(e.target.id==='q'){q=e.target.value;clearTimeout(window._qt);window._qt=setTimeout(()=>{render();const i=$('#q');i.focus();i.setSelectionRange(q.length,q.length)},250)}});
-document.addEventListener('change',e=>{if(e.target.id==='sort'){sortBy=e.target.value;render()}if(e.target.id==='gsel'){gF=e.target.value;render()}if(e.target.id==='rsel'){rF=e.target.value;render()}if(e.target.id==='csv'&&e.target.files[0])importCSV(e.target.files[0])});
+document.addEventListener('change',e=>{const ss=e.target.dataset&&e.target.dataset.sersel;if(ss){const i=$('#'+ss);i.hidden=e.target.value!=='__new';if(!i.hidden)i.focus();const n=$('#'+(ss==='pS'?'pN':'eN'));if(n&&e.target.value&&e.target.value!=='__new'&&!n.value)n.value=serNext(e.target.value,($('#pT')||$('#eT')||{}).value);return}
+  if(e.target.id==='aSer')return serBooks();if(e.target.id==='aSerBook')return serBookPick();
+  if(e.target.id==='sort'){sortBy=e.target.value;render()}if(e.target.id==='gsel'){gF=e.target.value;render()}if(e.target.id==='rsel'){rF=e.target.value;render()}if(e.target.id==='csv'&&e.target.files[0])importCSV(e.target.files[0])});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if(e.key==='Enter'&&e.target.id==='aQ')doSearch();if(e.key==='Enter'&&e.target.id==='favIn')$('#favAdd').click()});
 $('#scrim').addEventListener('click',e=>{if(e.target.id==='scrim')closeModal()});
 load();
