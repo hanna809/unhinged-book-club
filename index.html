@@ -148,7 +148,8 @@ header h1{transform:rotate(-1deg)}
 :focus-visible{outline:3px solid var(--pink);outline-offset:2px}
 nav button i{font-style:normal;margin-right:6px}nav button s{display:none;text-decoration:none}
 nav::-webkit-scrollbar{display:none}nav{scrollbar-width:none}
-@media(max-width:700px){
+/* Bottom tab bar on any phone, including a Galaxy Z Fold opened up (touch screen, ~700-900px wide) */
+@media(max-width:700px),(hover:none) and (pointer:coarse) and (max-width:1100px){
  nav{position:fixed;left:0;right:0;bottom:0;margin:0;max-width:none;z-index:30;background:var(--plum);display:grid;grid-template-columns:repeat(6,1fr);gap:0;padding:4px 2px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(40,10,30,.25);overflow:visible}
  nav button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;border-bottom:0;border-top:3px solid transparent;font-size:11px;min-width:0}
  nav button.on{border-color:var(--pink)}
@@ -159,6 +160,13 @@ nav::-webkit-scrollbar{display:none}nav{scrollbar-width:none}
  .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
  .top{gap:8px}.top h1{flex-basis:100%;order:0}
  .iconbtn.add{flex:1;justify-content:center}
+ .secbar{flex-wrap:wrap}
+}
+/* Short or narrow phone screens (Z Fold cover screen): slimmer header so the books get the room */
+@media(max-width:480px),(max-height:900px) and (hover:none) and (pointer:coarse){
+ .top{flex-wrap:nowrap;align-items:center}.top h1{flex:1 1 auto;flex-basis:auto;font-size:21px;line-height:1.1}.top h1 small{display:none}
+ .iconbtn.add{flex:none;padding-left:14px;padding-right:14px}.iconbtn.add .lg{display:none}
+ header{padding-top:10px}
 }
 @media(max-width:600px){.top h1{font-size:28px}.grid{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:12px}}
 </style>
@@ -168,7 +176,7 @@ nav::-webkit-scrollbar{display:none}nav{scrollbar-width:none}
   <div class="top">
     <h1>The Unhinged Book Club <small id="hello">Waking the books up. They’re hungover.</small></h1>
     <button class="iconbtn" id="bellBtn" aria-label="Notifications">🔔<span class="count" id="bellCount" hidden></span></button>
-    <button class="iconbtn add" id="addBtn">+ Add a book</button>
+    <button class="iconbtn add" id="addBtn">+ Add<span class="lg"> a book</span></button>
   </div>
   <div id="hours" class="hours"></div>
   <nav id="nav">
