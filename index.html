@@ -870,10 +870,12 @@ function seriesFor(k){
     const items=s.order.map(x=>({t:x.t,hit:find(x.t)}));
     const read=items.filter(i=>i.hit&&(i.hit.st==='Read'||i.hit.st==='Reading'));
     if(!read.length)return null;
-    const next=items.find(i=>!i.hit||(i.hit.st!=='Read'&&i.hit.st!=='Reading'));
+    const left=items.filter(i=>!i.hit||(i.hit.st!=='Read'&&i.hit.st!=='Reading')),dnf=left.filter(i=>i.hit&&i.hit.st==='Did not finish');
+    /* Nothing left except books they DNF'd, and nothing coming: they're done with it, so stop nagging */
+    const next=left.length===dnf.length&&!s.up?undefined:left[0];
     const done=!next&&!s.up;
     const ratings=read.map(i=>Number((D.shelf[i.hit.b.id]||{})[k]?.rating)||0).filter(Boolean);
-    return {...s,items,read,next,done,avg:ratings.length?ratings.reduce((a,b)=>a+b,0)/ratings.length:0};
+    return {...s,items,read,next,done,dnf,avg:ratings.length?ratings.reduce((a,b)=>a+b,0)/ratings.length:0};
   }).filter(Boolean);
 }
 function vSeries(){
@@ -884,7 +886,7 @@ function vSeries(){
   const card=s=>{
     const fan=s.read.slice(-3).map((i,j)=>`<div class="cvw" style="left:${j*16}px;top:${j*4}px;transform:rotate(${(j-1)*6}deg)">${coverHtml(i.hit.b)}</div>`).join('');
     let st='';
-    if(s.done)st='<span class="tag done">Series complete</span>';
+    if(s.done)st='<span class="tag done">Series complete</span>'+(s.dnf.length?`<div class="small" style="margin-top:4px">🗑️ DNF’d ${s.dnf.map(i=>esc(i.t)).join(', ')}</div>`:'');
     else if(s.next)st=`<span class="tag out">Next: ${esc(s.next.t)}${s.next.hit?' · '+esc(s.next.hit.st):''}</span>`;
     else if(s.up)st=`<span class="tag soon">Coming: ${esc(s.up)}${s.upd?' · '+esc(s.upd):''}</span>`;
     const total=s.items.length+(s.up?1:0);
@@ -901,7 +903,7 @@ function vSeries(){
    <p class="sub">Every series you’re emotionally hostage to. Next books that are free at the library right now go first, then best-loved. Add a series name to a book and it lands here. The 🔔 screams when the next one drops. 🎧 checks your libraries for the next book${(D.R[D.me].libraries||[]).length?'':` (borrowing someone else’s until you <button class="link" data-goto="faves">add your own</button>)`}.</p>
    <div id="serResort" style="margin:0 0 10px"></div>
    ${going.length?`<div class="cards">${going.map(card).join('')}</div>`:'<div class="empty">No series yet. Commitment issues? Shocking. Add a series name to a book to start one.</div>'}
-   ${done.length?`<h2 class="sec" id="serDone">✅ Finished series (you survived, somehow)</h2><p class="sub">Every book read and nothing else coming. Retired with honours. Put them out to pasture.</p><div class="cards">${done.map(card).join('')}</div>`:''}`;
+   ${done.length?`<h2 class="sec" id="serDone">✅ Finished series (you survived, somehow)</h2><p class="sub">Every book read or binned, and nothing else coming. Retired with honours. Put them out to pasture.</p><div class="cards">${done.map(card).join('')}</div>`:''}`;
   fillSeriesLibby(true);
 }
 function vFaves(){
